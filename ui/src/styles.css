@@ -572,6 +572,10 @@ body {
   overflow-x: auto;
 }
 
+.blotter__flatten {
+  margin-left: auto;
+}
+
 .blotter__summary em {
   margin-right: 4px;
   font-style: normal;
@@ -2236,6 +2240,24 @@ body {
   .screen__pick:hover {
     text-decoration: underline;
   }
+}
+
+.run-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.run-head .backtest__meta {
+  min-width: 0;
+  flex: 1 1 auto;
+  white-space: normal;
+  line-height: 1.4;
+}
+
+.run-head button {
+  flex: 0 0 auto;
 }
 
 /* Parameter sweep: same table rhythm as the screen, ranked by Sharpe. */

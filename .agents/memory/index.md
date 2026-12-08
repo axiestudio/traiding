@@ -103,5 +103,9 @@ you need; do not read them all.
   (`Quote::spread_bps`) for both the REST quote and the IEX stream event.
 - Watch rows drag to reorder: `reorder_watch` rewrites `added_at` to increasing
   stamps so the chosen order persists; a faint grip appears on hover.
+- A finished run has a `CSV` button (`exportRunCsv`) that downloads metrics and
+  every closed trade; numbers come from the Rust result, never recomputed.
+- Positions summary has `Flatten`: a two-step (`Flatten` → `Sure?`, 3 s expiry)
+  close of every open position at market, one failure not stopping the rest.
 - 116 Rust tests, typecheck green. Not built: intraday/portfolio backtests,
-  loop bracket orders or shorting, CSV/PDF export.
+  loop bracket orders or shorting, PDF export.

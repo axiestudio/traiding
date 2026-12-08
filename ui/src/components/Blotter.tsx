@@ -6,7 +6,8 @@
  * state: "No open positions" after a failed request would be a lie.
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { Button } from '@astryxdesign/core/Button'
 import { SegmentedControl } from '@astryxdesign/core/SegmentedControl'
 import { SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Tab } from '@astryxdesign/core/TabList'
@@ -37,6 +38,9 @@ interface BlotterProps {
   onWatchSelect: (symbol: string) => void
   /** Account equity, so the summary can show invested as a share of it. */
   equity: number | null
+  /** Close every open position at market. */
+  onFlatten: () => void
+  flattening: boolean
 }
 
 function tone(value: number | null): string {
@@ -57,8 +61,24 @@ export function Blotter({
   symbol: chartSymbol,
   onWatchSelect,
   equity,
+  onFlatten,
+  flattening,
 }: BlotterProps) {
   const [orderFilter, setOrderFilter] = useState<OrderFilter>('all')
+  const [confirmFlatten, setConfirmFlatten] = useState(false)
+
+  // A Flatten confirm expires on its own, so a stray first click cannot arm a
+  // liquidation minutes later.
+  useEffect(() => {
+    if (!confirmFlatten) return
+    const timer = window.setTimeout(() => setConfirmFlatten(false), 3000)
+    return () => window.clearTimeout(timer)
+  }, [confirmFlatten])
+
+  // Arming is tied to the open book: if every position closes, drop the state.
+  useEffect(() => {
+    if (positions.length === 0) setConfirmFlatten(false)
+  }, [positions.length])
 
   // Alpaca does not guarantee position or order order. A poll that reorders
   // rows under a two-click Close can liquidate the wrong symbol, so pin both
@@ -149,6 +169,23 @@ export function Blotter({
               <b>{exposure.toFixed(0)}%</b>
             </span>
           ) : null}
+          <span className="blotter__flatten">
+            <Button
+              label={confirmFlatten ? 'Sure?' : 'Flatten'}
+              variant={confirmFlatten ? 'destructive' : 'ghost'}
+              size="sm"
+              isLoading={flattening}
+              isDisabled={flattening}
+              onClick={() => {
+                if (confirmFlatten) {
+                  onFlatten()
+                  setConfirmFlatten(false)
+                } else {
+                  setConfirmFlatten(true)
+                }
+              }}
+            />
+          </span>
         </div>
       ) : null}
 

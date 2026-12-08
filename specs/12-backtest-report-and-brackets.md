@@ -112,4 +112,4 @@ where Alpaca has no trailing stop.
 - OCO / OTO orders, editing a working bracket leg, or trail-price (dollar) trails.
 - Intraday or multi-position backtests; monthly returns are calendar, not
   trading-day.
-- Exporting a report to CSV/PDF.
+- PDF export (a run downloads as CSV from the report header).

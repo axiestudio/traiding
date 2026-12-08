@@ -122,6 +122,7 @@ export function App() {
   const [railWidth, setRailWidth] = useState(DEFAULT_RAIL_WIDTH)
   const [blotterHeight, setBlotterHeight] = useState(DEFAULT_BLOTTER_HEIGHT)
   const [closingSymbol, setClosingSymbol] = useState<string | null>(null)
+  const [flattening, setFlattening] = useState(false)
   const [cancelingId, setCancelingId] = useState<string | null>(null)
 
   const connected = session?.connected === true
@@ -530,6 +531,27 @@ export function App() {
     }
   }
 
+  /** Close every open position at market, one by one, then reload the book. */
+  async function flattenPositions() {
+    if (positions.length === 0) return
+    setFlattening(true)
+    let closed = 0
+    try {
+      for (const position of positions) {
+        try {
+          await api.closePosition(position.symbol)
+          closed += 1
+        } catch {
+          // One failed close must not stop the rest of the flatten.
+        }
+      }
+      toast({ body: `Closing ${closed} of ${positions.length}`, isAutoHide: true })
+      await loadOverview()
+    } finally {
+      setFlattening(false)
+    }
+  }
+
   async function cancelOrder(id: string) {
     setCancelingId(id)
     try {
@@ -638,6 +660,8 @@ export function App() {
             symbol={symbol}
             onWatchSelect={setSymbol}
             equity={num(account?.equity)}
+            onFlatten={flattenPositions}
+            flattening={flattening}
           />
         </section>
 

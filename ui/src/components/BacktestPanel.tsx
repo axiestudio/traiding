@@ -461,6 +461,62 @@ function AutoRun({ symbol }: BacktestPanelProps) {
 
 type ResultTab = 'summary' | 'trades' | 'monthly'
 
+function csvCell(value: string | number): string {
+  const text = String(value)
+  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+}
+
+/** ISO day from a unix-seconds bar time. */
+function csvDay(time: number): string {
+  return new Date(time * 1000).toISOString().slice(0, 10)
+}
+
+/** Build a CSV of a finished run (metrics + every closed trade) and download it. */
+function exportRunCsv(result: BacktestResult) {
+  const m = result.metrics
+  const lines: string[] = []
+  const row = (cells: Array<string | number>) => lines.push(cells.map(csvCell).join(','))
+
+  row(['symbol', result.symbol])
+  row(['strategy', result.strategy])
+  row(['start', result.start])
+  row(['end', result.end])
+  for (const key of [
+    'totalReturnPct',
+    'cagrPct',
+    'maxDrawdownPct',
+    'sharpe',
+    'sortino',
+    'winRatePct',
+    'profitFactor',
+    'trades',
+  ] as const) {
+    row([key, m[key]])
+  }
+  lines.push('')
+  row(['entry', 'exit', 'entryPrice', 'exitPrice', 'qty', 'pnl', 'returnPct', 'holdingDays'])
+  for (const trade of result.closedTrades) {
+    row([
+      csvDay(trade.entryTime),
+      csvDay(trade.exitTime),
+      trade.entryPrice,
+      trade.exitPrice,
+      trade.qty,
+      trade.pnl,
+      trade.returnPct,
+      trade.holdingDays,
+    ])
+  }
+
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv' })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = `${result.symbol}-${result.strategy.replace(/\s+/g, '-')}-${result.start}.csv`
+  anchor.click()
+  URL.revokeObjectURL(url)
+}
+
 /** One finished run, split into three readable views instead of a long scroll. */
 function RunReport({ result }: { result: BacktestResult }) {
   const [tab, setTab] = useState<ResultTab>('summary')
@@ -468,9 +524,17 @@ function RunReport({ result }: { result: BacktestResult }) {
 
   return (
     <>
-      <div className="backtest__meta">
-        {result.strategy} · {result.start} – {result.end} · {m.trades} trades
-        {result.openPosition ? ' · open' : ''}
+      <div className="run-head">
+        <span className="backtest__meta">
+          {result.strategy} · {result.start} – {result.end} · {m.trades} trades
+          {result.openPosition ? ' · open' : ''}
+        </span>
+        <Button
+          label="CSV"
+          variant="ghost"
+          size="sm"
+          onClick={() => exportRunCsv(result)}
+        />
       </div>
 
       <SegmentedControl
