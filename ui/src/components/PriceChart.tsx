@@ -13,11 +13,19 @@ import {
   ColorType,
   CrosshairMode,
   HistogramSeries,
+  LineSeries,
   createChart,
+  createSeriesMarkers,
+  LineStyle,
+  type AutoscaleInfo,
   type CandlestickData,
   type IChartApi,
+  type IPriceLine,
   type ISeriesApi,
+  type ISeriesMarkersPluginApi,
+  type LineData,
   type MouseEventParams,
+  type SeriesMarker,
   type Time,
   type UTCTimestamp,
 } from 'lightweight-charts'
@@ -25,17 +33,48 @@ import {
 import type { Bar } from '../api'
 import { fmtNum } from '../api'
 
+/** One alert threshold drawn on the price pane. */
+export interface AlertLine {
+  price: number
+  direction: 'above' | 'below'
+  fired: boolean
+}
+
 interface PriceChartProps {
   bars: Bar[]
   /** Changes only on a symbol or range load, never on a live tick. */
   resetKey: string
   onHover?: (bar: Bar | null) => void
+  /** Buy/sell pins, used by the manual replay. Sorted by time by the caller. */
+  markers?: SeriesMarker<Time>[]
+  /** Overlay SMA 20 and SMA 50 on the price pane. */
+  showMa?: boolean
+  /** Alert thresholds for the current symbol, drawn as dashed price lines. */
+  alertLines?: AlertLine[]
 }
 
 const UP = '#22c55e'
 const DOWN = '#ef4444'
 const GRID = 'rgba(255, 255, 255, 0.05)'
 const AXIS_TEXT = '#8b93a3'
+const MA_FAST = '#e0b34a'
+const MA_SLOW = '#7aa2f7'
+const ALERT_FIRED = 'rgba(139, 147, 163, 0.6)'
+
+/** A simple moving average for a display overlay; the engine never reads it. */
+function smaSeries(bars: Bar[], window: number): LineData<Time>[] {
+  const out: LineData<Time>[] = []
+  if (window < 1) return out
+  let sum = 0
+  for (let index = 0; index < bars.length; index += 1) {
+    sum += bars[index].close
+    if (index >= window) sum -= bars[index - window].close
+    if (index >= window - 1) {
+      out.push({ time: bars[index].time as UTCTimestamp, value: sum / window })
+    }
+  }
+  return out
+}
 
 /**
  * Volume histogram: a separate pane below the price, tinted by candle colour.
@@ -59,11 +98,16 @@ function candleData(bars: Bar[]): CandlestickData<Time>[] {
   }))
 }
 
-export function PriceChart({ bars, resetKey, onHover }: PriceChartProps) {
+export function PriceChart({ bars, resetKey, onHover, markers, showMa = false, alertLines }: PriceChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const candleRef = useRef<ISeriesApi<'Candlestick'> | null>(null)
   const volumeRef = useRef<ISeriesApi<'Histogram'> | null>(null)
+  const maFastRef = useRef<ISeriesApi<'Line'> | null>(null)
+  const maSlowRef = useRef<ISeriesApi<'Line'> | null>(null)
+  const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null)
+  const priceLinesRef = useRef<IPriceLine[]>([])
+  const alertLinesRef = useRef<AlertLine[]>([])
   const barsRef = useRef<Bar[]>([])
   const resetRef = useRef('')
   const hoverRef = useRef<PriceChartProps['onHover']>(onHover)
@@ -92,6 +136,9 @@ export function PriceChart({ bars, resetKey, onHover }: PriceChartProps) {
         horzLines: { color: GRID },
       },
       rightPriceScale: {
+        // The visible bars always decide the price range. A symbol switch must
+        // never leave the axis on the previous ticker's 600–900 band.
+        autoScale: true,
         borderColor: 'rgba(255, 255, 255, 0.08)',
         scaleMargins: { top: 0.08, bottom: 0.06 },
       },
@@ -100,6 +147,7 @@ export function PriceChart({ bars, resetKey, onHover }: PriceChartProps) {
         rightOffset: 4,
         fixLeftEdge: true,
         lockVisibleTimeRangeOnResize: true,
+        shiftVisibleRangeOnNewBar: true,
       },
       crosshair: {
         mode: CrosshairMode.Normal,
@@ -113,7 +161,14 @@ export function PriceChart({ bars, resetKey, onHover }: PriceChartProps) {
         },
       },
       handleScroll: { mouseWheel: true, pressedMouseMove: true },
-      handleScale: { mouseWheel: true, pinch: true },
+      handleScale: {
+        mouseWheel: true,
+        pinch: true,
+        // Dragging the price axis detaches it from autoscale. That is the one
+        // gesture that can strand the viewport away from the traded price.
+        axisPressedMouseMove: { time: true, price: false },
+        axisDoubleClickReset: true,
+      },
     })
 
     const candles = chart.addSeries(CandlestickSeries, {
@@ -125,6 +180,40 @@ export function PriceChart({ bars, resetKey, onHover }: PriceChartProps) {
       wickDownColor: DOWN,
       priceLineVisible: false,
       lastValueVisible: true,
+      // An alert threshold can sit outside the bar range; without this the line
+      // would be pinned to the top or bottom edge and effectively invisible.
+      autoscaleInfoProvider: (base: () => AutoscaleInfo | null) => {
+        const info = base()
+        const prices = alertLinesRef.current
+          .map((alert) => alert.price)
+          .filter((price) => Number.isFinite(price))
+        if (!info || prices.length === 0) return info
+        const range = info.priceRange
+        const minValue = Math.min(range?.minValue ?? prices[0], ...prices)
+        const maxValue = Math.max(range?.maxValue ?? prices[0], ...prices)
+        return {
+          ...info,
+          priceRange: { minValue, maxValue },
+        }
+      },
+    })
+
+    // Moving-average overlays on the price pane; hidden until toggled.
+    const maFast = chart.addSeries(LineSeries, {
+      color: MA_FAST,
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
+      visible: false,
+    })
+    const maSlow = chart.addSeries(LineSeries, {
+      color: MA_SLOW,
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
+      visible: false,
     })
 
     // Volume goes in its own thin pane. Its height is a stretch factor, so
@@ -139,13 +228,27 @@ export function PriceChart({ bars, resetKey, onHover }: PriceChartProps) {
       },
       1,
     )
+    const resetPriceScale = () => {
+      chart.priceScale('right').applyOptions({ autoScale: true })
+    }
+
     const fitResize = () => {
       const pane = chart.panes()[1]
       if (pane && pane.getHeight() !== 72) pane.setHeight(72)
       // fitContent ran once at data load, possibly before the pane had its final
       // width; re-fit after a resize or the series ends mid-chart.
+      resetPriceScale()
       if (barsRef.current.length > 0) chart.timeScale().fitContent()
     }
+
+    // Double-clicking the chart body restores the full range and autoscale,
+    // which is the quickest escape from any pan or zoom. The price-axis
+    // double-click is handled by the library itself.
+    const resetView = () => {
+      resetPriceScale()
+      chart.timeScale().fitContent()
+    }
+    container.addEventListener('dblclick', resetView)
     const volumeFrame = requestAnimationFrame(fitResize)
     let resizeFrame = 0
     const sizeObserver = new ResizeObserver(() => {
@@ -168,15 +271,22 @@ export function PriceChart({ bars, resetKey, onHover }: PriceChartProps) {
     chartRef.current = chart
     candleRef.current = candles
     volumeRef.current = volume
+    maFastRef.current = maFast
+    maSlowRef.current = maSlow
+    markersRef.current = createSeriesMarkers(candles, [])
 
     return () => {
       sizeObserver.disconnect()
+      container.removeEventListener('dblclick', resetView)
       cancelAnimationFrame(volumeFrame)
       cancelAnimationFrame(resizeFrame)
       chart.remove()
       chartRef.current = null
       candleRef.current = null
       volumeRef.current = null
+      maFastRef.current = null
+      maSlowRef.current = null
+      markersRef.current = null
     }
   }, [])
 
@@ -197,11 +307,58 @@ export function PriceChart({ bars, resetKey, onHover }: PriceChartProps) {
       resetRef.current = ''
       return
     }
+
+    // Re-arm autoscale on every data update. A live tick then keeps the axis
+    // on the current price even if a manual price-axis zoom was attempted.
+    chart.priceScale('right').applyOptions({ autoScale: true })
+
     if (resetKey !== resetRef.current) {
       resetRef.current = resetKey
       chart.timeScale().fitContent()
     }
   }, [bars, resetKey])
+
+  // Markers are pushed separately: they change per decision, never per render.
+  useEffect(() => {
+    markersRef.current?.setMarkers(markers ?? [])
+  }, [markers])
+
+  // Moving averages are a display overlay recomputed on each data change.
+  useEffect(() => {
+    const maFast = maFastRef.current
+    const maSlow = maSlowRef.current
+    if (!maFast || !maSlow) return
+    maFast.applyOptions({ visible: showMa })
+    maSlow.applyOptions({ visible: showMa })
+    maFast.setData(showMa ? smaSeries(bars, 20) : [])
+    maSlow.setData(showMa ? smaSeries(bars, 50) : [])
+  }, [bars, showMa])
+
+  // Alert thresholds as dashed horizontal lines. Rebuilt only when the alert set
+  // changes; a hit alert dims and turns dotted so it reads as already passed.
+  useEffect(() => {
+    const candles = candleRef.current
+    if (!candles) return
+    alertLinesRef.current = alertLines ?? []
+    for (const line of priceLinesRef.current) candles.removePriceLine(line)
+    priceLinesRef.current = alertLinesRef.current.map((alert) =>
+      candles.createPriceLine({
+        price: alert.price,
+        color: alert.fired
+          ? ALERT_FIRED
+          : alert.direction === 'above'
+            ? UP
+            : DOWN,
+        lineWidth: 1,
+        lineStyle: alert.fired ? LineStyle.Dotted : LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: alert.direction === 'above' ? 'alert ▲' : 'alert ▼',
+      }),
+    )
+    // Re-set the same bars so autoscale recomputes with the new thresholds,
+    // without touching the time range.
+    if (barsRef.current.length > 0) candles.setData(candleData(barsRef.current))
+  }, [alertLines])
 
   return <div ref={containerRef} className="chart-canvas" />
 }

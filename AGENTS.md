@@ -8,10 +8,15 @@ Lightweight Charts. No HTTP server.
 | If you are… | Read |
 | --- | --- |
 | new to the repo | [`memory/index.md`](.agents/memory/index.md) |
+| picking a skill | [`.agents/skills/README.md`](.agents/skills/README.md) |
 | touching Rust | [`.agents/skills/rust/SKILL.md`](.agents/skills/rust/SKILL.md) |
 | touching the UI | [`.agents/skills/ui/SKILL.md`](.agents/skills/ui/SKILL.md) |
+| building any pane, row or control | [`.agents/skills/terminal-ui/SKILL.md`](.agents/skills/terminal-ui/SKILL.md) |
 | using Astryx | [`.agents/skills/astryx/SKILL.md`](.agents/skills/astryx/SKILL.md) |
-| writing any user-facing text | [`.agents/skills/copywriting/SKILL.md`](.agents/skills/copywriting/SKILL.md) |
+| the backtest engine or metrics | [`.agents/skills/backtesting/SKILL.md`](.agents/skills/backtesting/SKILL.md) |
+| writing any user-facing text | [`.agents/skills/copywriting/SKILL.md`](.agents/skills/copywriting/SKILL.md) + [`.agents/skills/less-words/SKILL.md`](.agents/skills/less-words/SKILL.md) |
+| making it feel right | [`.agents/skills/stealth/SKILL.md`](.agents/skills/stealth/SKILL.md) |
+| planning a spec | [`specs/README.md`](specs/README.md) |
 | using the repo tools | [`tools/README.md`](tools/README.md) |
 | verifying the UI | [`.agents/memory/verification.md`](.agents/memory/verification.md) |
 

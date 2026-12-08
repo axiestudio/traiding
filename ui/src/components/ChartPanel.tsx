@@ -3,15 +3,19 @@
  * candlestick chart itself.
  */
 
+import { Button } from '@astryxdesign/core/Button'
 import { SegmentedControl } from '@astryxdesign/core/SegmentedControl'
 import { SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
-import { fmtNum, signed } from '../api'
+import { api, fmtNum, isCrypto, signed } from '../api'
 import type { Bar, Quote } from '../api'
 import { ChartLegend, PriceChart } from './PriceChart'
+import type { AlertLine } from './PriceChart'
 import { SymbolPicker } from './SymbolPicker'
+import { TechnicalsStrip } from './TechnicalsStrip'
+import { TvChart } from './TvChart'
 
 /** The five ranges the terminal has always offered. */
 export const RANGES = [
@@ -23,6 +27,7 @@ export const RANGES = [
 ] as const
 
 export type RangeId = (typeof RANGES)[number]['id']
+export type ChartEngine = 'lwc' | 'tv'
 
 interface ChartPanelProps {
   symbol: string
@@ -34,8 +39,11 @@ interface ChartPanelProps {
   loading: boolean
   error: string | null
   isLive: boolean
+  chartEngine: ChartEngine
   onSymbolChange: (symbol: string) => void
   onRangeChange: (range: RangeId) => void
+  onChartEngineChange: (engine: ChartEngine) => void
+  onOpenExternal: (url: string) => void
 }
 
 export function ChartPanel({
@@ -48,10 +56,45 @@ export function ChartPanel({
   loading,
   error,
   isLive,
+  chartEngine,
   onSymbolChange,
   onRangeChange,
+  onChartEngineChange,
+  onOpenExternal,
 }: ChartPanelProps) {
   const [hovered, setHovered] = useState<Bar | null>(null)
+  const [showMa, setShowMa] = useState(false)
+  const [alertLines, setAlertLines] = useState<AlertLine[]>([])
+  const crypto = isCrypto(symbol)
+
+  // The chart draws this symbol's thresholds. Alerts live in the local database,
+  // so a short poll keeps a newly added or fired alert in sync without a request.
+  useEffect(() => {
+    let cancelled = false
+    const load = () => {
+      api
+        .listAlerts()
+        .then((list) => {
+          if (cancelled) return
+          setAlertLines(
+            list
+              .filter((alert) => alert.symbol === symbol)
+              .map((alert) => ({
+                price: alert.price,
+                direction: alert.direction,
+                fired: alert.triggeredAt != null,
+              })),
+          )
+        })
+        .catch(() => undefined)
+    }
+    void load()
+    const timer = window.setInterval(load, 10_000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [symbol])
 
   const { change, pct } = rangeChange(bars, price)
 
@@ -75,6 +118,23 @@ export function ChartPanel({
         </div>
 
         <div className="chart-head__ranges">
+          {chartEngine === 'lwc' ? (
+            <Button
+              label="MA"
+              variant={showMa ? 'secondary' : 'ghost'}
+              size="sm"
+              onClick={() => setShowMa((value) => !value)}
+            />
+          ) : null}
+          <SegmentedControl
+            value={chartEngine}
+            onChange={(value) => onChartEngineChange(value as ChartEngine)}
+            label="Chart engine"
+            size="sm"
+          >
+            <SegmentedControlItem value="lwc" label="Chart" />
+            <SegmentedControlItem value="tv" label="TV" />
+          </SegmentedControl>
           <SegmentedControl
             value={range}
             onChange={(value) => onRangeChange(value as RangeId)}
@@ -98,11 +158,14 @@ export function ChartPanel({
         <span className="quote-strip__pair">
           mid <b>{quote && quote.mid > 0 ? fmtNum(quote.mid) : '—'}</b>
         </span>
+        <span className="quote-strip__pair" title="Bid-ask spread in basis points">
+          spr <b>{quote && quote.spreadBps > 0 ? fmtNum(quote.spreadBps, 1) : '—'}</b>
+        </span>
         <span
           className="quote-strip__feed"
-          title="IEX realtime. SIP needs Algo Trader Plus."
+          title={crypto ? 'Crypto trades 24/7.' : 'IEX realtime. SIP needs Algo Trader Plus.'}
         >
-          <b>IEX</b>
+          <b>{crypto ? 'crypto' : 'IEX'}</b>
           {isLive ? (
             <span className="quote-strip__live">
               <i aria-hidden="true" />
@@ -110,26 +173,43 @@ export function ChartPanel({
             </span>
           ) : null}
         </span>
-        <span className="quote-strip__time" title="New York time">
+        <span className="quote-strip__time" title={crypto ? 'Local time' : 'New York time'}>
           {quote?.time
-            ? `${new Date(quote.time).toLocaleTimeString('en-US', {
-                timeZone: 'America/New_York',
-                hour12: false,
-              })} ET`
+            ? `${
+                crypto
+                  ? new Date(quote.time).toLocaleTimeString('en-US', { hour12: false })
+                  : new Date(quote.time).toLocaleTimeString('en-US', {
+                      timeZone: 'America/New_York',
+                      hour12: false,
+                    })
+              }${crypto ? '' : ' ET'}`
             : ''}
         </span>
       </div>
 
       <div className="chart-body">
-        <PriceChart bars={bars} resetKey={resetKey} onHover={setHovered} />
-        <ChartLegend bar={hovered} symbol={symbol} />
-        {loading || error || bars.length === 0 ? (
-          <div className="chart-overlay">
-            {loading ? `Loading ${symbol}…` : error ? error : `No bars for ${symbol}`}
-          </div>
-        ) : null}
-
+        {chartEngine === 'tv' ? (
+          <TvChart symbol={symbol} onOpenExternal={onOpenExternal} />
+        ) : (
+          <>
+            <PriceChart
+              bars={bars}
+              resetKey={resetKey}
+              onHover={setHovered}
+              showMa={showMa}
+              alertLines={alertLines}
+            />
+            <ChartLegend bar={hovered} symbol={symbol} />
+            {loading || error || bars.length === 0 ? (
+              <div className="chart-overlay">
+                {loading ? `Loading ${symbol}…` : error ? error : `No bars for ${symbol}`}
+              </div>
+            ) : null}
+          </>
+        )}
       </div>
+
+      <TechnicalsStrip symbol={symbol} refreshKey={resetKey} />
     </>
   )
 }

@@ -121,14 +121,17 @@ body {
    -------------------------------------------------------------------------- */
 
 .terminal {
+  --rail-width: 340px;
+  --blotter-height: 248px;
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
-  grid-template-rows: minmax(0, 1fr) 248px;
+  grid-template-columns: minmax(0, 1fr) 7px var(--rail-width);
+  grid-template-rows: minmax(0, 1fr) 7px var(--blotter-height);
   grid-template-areas:
-    'chart ticket'
-    'blotter ticket';
+    'chart vsep ticket'
+    'hsep vsep ticket'
+    'blotter vsep ticket';
 }
 
 .pane {
@@ -140,13 +143,60 @@ body {
 
 .pane--chart {
   grid-area: chart;
-  border-right: 1px solid var(--hairline);
-  border-bottom: 1px solid var(--hairline);
 }
 
 .pane--blotter {
   grid-area: blotter;
-  border-right: 1px solid var(--hairline);
+}
+
+/* A 7 px hit target with a hairline down the middle. The line, not the gap,
+   is the divider, so the chart keeps its full width when the rail moves. */
+.splitter {
+  position: relative;
+  z-index: 2;
+  touch-action: none;
+  outline: none;
+  background: transparent;
+}
+
+.splitter::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  background: var(--hairline);
+  transition: background-color 120ms ease;
+}
+
+.splitter--vertical {
+  grid-area: vsep;
+  cursor: col-resize;
+}
+
+.splitter--vertical::before {
+  width: 1px;
+  height: 100%;
+}
+
+.splitter--horizontal {
+  grid-area: hsep;
+  cursor: row-resize;
+}
+
+.splitter--horizontal::before {
+  width: 100%;
+  height: 1px;
+}
+
+.splitter:hover::before,
+.splitter:focus-visible::before,
+.splitter[data-dragging='true']::before {
+  background: var(--color-text-secondary);
+}
+
+.splitter:focus-visible {
+  outline: 1px solid var(--color-text-primary);
+  outline-offset: -1px;
 }
 
 .pane--ticket {
@@ -486,8 +536,51 @@ body {
 }
 
 .blotter__tabs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   padding-inline: 8px;
   flex: 0 0 auto;
+}
+
+/* Keep the tab strip at its content width so its full-width scroll area never
+   covers the filter sitting beside it. */
+.blotter__tabs > nav {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 0;
+}
+
+.blotter__tabs-spacer {
+  flex: 1 1 auto;
+}
+
+.blotter__filter {
+  flex: 0 0 auto;
+}
+
+.blotter__summary {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  flex: 0 0 auto;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--hairline);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow-x: auto;
+}
+
+.blotter__summary em {
+  margin-right: 4px;
+  font-style: normal;
+  opacity: 0.45;
+}
+
+.blotter__summary b {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
 }
 
 .blotter__body {
@@ -511,6 +604,11 @@ body {
   text-align: center;
   font-size: 12.5px;
   opacity: 0.55;
+}
+
+.blotter__empty--error {
+  color: var(--down);
+  opacity: 0.85;
 }
 
 /* --------------------------------------------------------------------------
@@ -587,6 +685,13 @@ body {
 
 .ticket__row > * {
   min-width: 0;
+}
+
+/* Quick-size chips: three equal buttons under the quantity field. */
+.ticket__quick {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  align-items: stretch;
 }
 
 .ticket__summary {
@@ -742,6 +847,182 @@ body {
 .equity-chart {
   width: 100%;
   height: 150px;
+}
+
+.underwater-chart {
+  width: 100%;
+  height: 96px;
+}
+
+.backtest__legend--dd::before {
+  background: var(--down);
+}
+
+/* Full trade log: newest first, one line per round trip, scrolls in place. */
+.trades {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--hairline);
+}
+
+.trades__stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding-bottom: 2px;
+}
+
+.trades__stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.trades__stat em {
+  font-style: normal;
+  font-size: 9px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  opacity: 0.5;
+}
+
+.trades__stat b {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.trades__scroll {
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.trades__row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 46px 1.1fr 52px;
+  gap: 6px;
+  align-items: baseline;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--hairline);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.trades__row--head {
+  border-bottom: 1px solid var(--hairline);
+  font-size: 9px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  opacity: 0.5;
+}
+
+.trades__row--head > span {
+  text-align: left;
+}
+
+.trades__date {
+  opacity: 0.7;
+  white-space: nowrap;
+}
+
+.trades__num {
+  text-align: right;
+}
+
+.trades__empty,
+.mreturns__empty {
+  padding: 14px 0 2px;
+  text-align: center;
+  font-size: 12px;
+  opacity: 0.45;
+}
+
+/* Monthly returns: one row per month with a magnitude bar and exact percent. */
+.mreturns {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mreturns__year {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mreturns__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-bottom: 3px;
+  margin-bottom: 1px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.mreturns__year-label {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.3px;
+  opacity: 0.7;
+}
+
+.mreturns__ytd {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.mreturns__row {
+  display: grid;
+  grid-template-columns: 34px 1fr 56px;
+  gap: 8px;
+  align-items: center;
+  padding: 3px 0;
+}
+
+.mreturns__month {
+  font-family: var(--mono);
+  font-size: 10px;
+  opacity: 0.55;
+}
+
+.mreturns__track {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  overflow: hidden;
+}
+
+.mreturns__bar {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  min-width: 2px;
+}
+
+.mreturns__bar.up {
+  background: var(--up);
+}
+
+.mreturns__bar.down {
+  background: var(--down);
+}
+
+.mreturns__bar.flat {
+  background: var(--flat, #8b93a3);
+  opacity: 0.5;
+}
+
+.mreturns__value {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 .backtest__empty {
@@ -1153,4 +1434,886 @@ body {
 .agent-composer__send:disabled {
   opacity: 0.35;
   cursor: default;
+}
+
+/* --------------------------------------------------------------------------
+   Metrics grid
+   One block for both backtest modes. Values are tabular so a run and a replay
+   can be compared column to column without the numbers shifting.
+   -------------------------------------------------------------------------- */
+
+.metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.metrics__title {
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.9px;
+  text-transform: uppercase;
+  opacity: 0.5;
+}
+
+.metrics__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow: hidden;
+  border-top: 1px solid var(--hairline);
+  border-left: 1px solid var(--hairline);
+  border-radius: 7px;
+}
+
+.metrics__cell {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 7px;
+  border-right: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.metrics__label {
+  font-size: 9.5px;
+  letter-spacing: 0.35px;
+  text-transform: uppercase;
+  opacity: 0.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.metrics__value {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
+   Manual replay
+   The strip is the whole interaction: scrub, step, decide. Nothing here is
+   allowed to push the decision list off the rail.
+   -------------------------------------------------------------------------- */
+
+.replay {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  outline: none;
+}
+
+.replay:focus-visible {
+  outline: 1px solid var(--hairline);
+  outline-offset: 4px;
+  border-radius: 8px;
+}
+
+.replay__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.replay__asof,
+.replay__date {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.6;
+}
+
+.replay .chart-canvas {
+  position: relative;
+  inset: auto;
+  height: 150px;
+}
+
+.replay__controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.replay__controls .replay__date {
+  margin-left: auto;
+}
+
+.replay__book {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.replay__cell {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.replay__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.replay__hint {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  opacity: 0.4;
+}
+
+.replay__rejections {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--down);
+  opacity: 0.85;
+}
+
+.replay__decisions {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--hairline);
+}
+
+.replay__decision {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  background: none;
+  color: inherit;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .replay__decision:hover {
+    background: var(--hover);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   TradingView widget surface
+   A third-party document, so it keeps its own size and its own footer link.
+   -------------------------------------------------------------------------- */
+
+.tv {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.tv__frame {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+}
+
+.tv__footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: 2px 6px;
+  border-top: 1px solid var(--hairline);
+}
+
+.tv__idle {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--mono);
+  font-size: 11px;
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+/* --------------------------------------------------------------------------
+   Watch strip
+   Sits where the blotter sits, so the row rhythm matches the position table.
+   -------------------------------------------------------------------------- */
+
+.watch {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+
+.watch__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px 4px;
+}
+
+.watch__head-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  opacity: 0.45;
+}
+
+.watch__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.watch__table th,
+.watch__table td {
+  padding: 4px 8px;
+  height: 28px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 12px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.watch__table thead th {
+  position: sticky;
+  top: 0;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  opacity: 0.45;
+  background: inherit;
+}
+
+.watch__row--active {
+  background: var(--hover);
+}
+
+.watch__row {
+  cursor: grab;
+}
+
+.watch__row--dragging {
+  opacity: 0.4;
+}
+
+.watch__grip {
+  display: inline-block;
+  width: 12px;
+  margin-right: 2px;
+  opacity: 0.22;
+  font-size: 10px;
+  color: inherit;
+  cursor: grab;
+  user-select: none;
+}
+
+@media (hover: hover) {
+  .watch__row:hover .watch__grip {
+    opacity: 0.5;
+  }
+}
+
+.watch__symbol {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.2px;
+  cursor: pointer;
+  text-align: left;
+}
+
+@media (hover: hover) {
+  .watch__symbol:hover {
+    text-decoration: underline;
+  }
+}
+
+.watch__actions {
+  width: 1%;
+  text-align: right;
+}
+
+.watch__error {
+  padding: 6px 8px;
+  font-size: 11px;
+  color: var(--down);
+  opacity: 0.85;
+}
+
+/* Price alerts live under the watch table: an add row and a compact list. */
+.alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  margin-top: 4px;
+  border-top: 1px solid var(--hairline);
+}
+
+.alerts__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.alerts__title {
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.9px;
+  text-transform: uppercase;
+  opacity: 0.5;
+}
+
+.alerts__target {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  opacity: 0.6;
+}
+
+.alerts__add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+
+.alerts__list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--hairline);
+}
+
+.alerts__row {
+  display: grid;
+  grid-template-columns: 70px minmax(0, 1fr) 88px 20px;
+  gap: 8px;
+  align-items: baseline;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--hairline);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.alerts__row--fired .alerts__symbol,
+.alerts__row--fired .alerts__cond {
+  opacity: 0.45;
+}
+
+.alerts__symbol {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.alerts__cond {
+  opacity: 0.7;
+  text-transform: lowercase;
+}
+
+.alerts__state {
+  text-align: right;
+  opacity: 0.75;
+}
+
+.alerts__remove {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0.5;
+  padding: 0;
+}
+
+.alerts__remove:hover {
+  opacity: 0.95;
+}
+
+.alerts__remove:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+/* --------------------------------------------------------------------------
+   Stored run list in the backtest pane
+   -------------------------------------------------------------------------- */
+
+.runs {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--hairline);
+}
+
+.runs__head {
+  padding: 6px 0 2px;
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.9px;
+  text-transform: uppercase;
+  opacity: 0.45;
+}
+
+.runs__row {
+  display: grid;
+  grid-template-columns: 54px 1fr 12px auto;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  background: none;
+  color: inherit;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+}
+
+.runs__row:disabled {
+  opacity: 0.5;
+  cursor: progress;
+}
+
+@media (hover: hover) {
+  .runs__row:not(:disabled):hover {
+    background: var(--hover);
+  }
+}
+
+.runs__date,
+.runs__mode {
+  opacity: 0.5;
+}
+
+.runs__symbol {
+  font-weight: 650;
+  letter-spacing: 0.2px;
+}
+
+.replay__decision {
+  display: grid;
+  grid-template-columns: 1fr auto 62px 68px;
+  gap: 8px;
+}
+
+.replay__undo {
+  display: flex;
+  gap: 8px;
+}
+
+.watch__table td.cell-num,
+.watch__table th.cell-num {
+  text-align: right;
+}
+
+.replay__equity {
+  height: 150px;
+}
+
+.replay__equity .equity-chart {
+  height: 150px;
+}
+
+/* --------------------------------------------------------------------------
+   Loop pane
+   A supervised tick: one status line, one config, one journal. The Stop button
+   never moves and never changes width, so an escape is always one click away.
+   -------------------------------------------------------------------------- */
+
+.loop {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  /* Match the backtest pane so switching tabs does not shift the rail. */
+  padding: 12px 14px;
+}
+
+.loop__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.loop__state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
+
+.loop__state i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.loop__state--live {
+  color: var(--up);
+}
+
+.loop__state--idle {
+  color: #d6a445;
+}
+
+.loop__state--down {
+  color: var(--down);
+}
+
+.loop__halt {
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--down) 40%, transparent);
+  border-radius: 6px;
+  font-size: 11px;
+  color: var(--down);
+}
+
+.loop__stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px 10px;
+  padding: 6px 0;
+  border-top: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.loop__cell {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.loop__cell .cell-num {
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.loop__note,
+.loop__hint {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  opacity: 0.45;
+}
+
+.loop__note {
+  color: #d6a445;
+  opacity: 0.8;
+}
+
+.loop__actions {
+  display: flex;
+}
+
+.loop__log {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--hairline);
+  max-height: 260px;
+  overflow: auto;
+}
+
+.loop__row {
+  display: grid;
+  grid-template-columns: 44px 62px 62px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 2px;
+  border-bottom: 1px solid var(--hairline);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.loop__time {
+  opacity: 0.45;
+}
+
+.loop__symbol {
+  font-weight: 650;
+  letter-spacing: 0.2px;
+}
+
+.loop__action {
+  text-transform: uppercase;
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.5px;
+  opacity: 0.7;
+}
+
+.loop__action--buy,
+.loop__action--propose {
+  color: var(--up);
+}
+
+.loop__action--sell,
+.loop__action--halt,
+.loop__action--error {
+  color: var(--down);
+}
+
+.loop__action--skip {
+  opacity: 0.4;
+}
+
+.loop__reason {
+  opacity: 0.65;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The loop pane's four-cell strip and its status line must never widen the
+   rail; long reasons truncate instead of pushing the layout out. */
+.loop {
+  min-width: 0;
+}
+
+.loop__head {
+  min-width: 0;
+  padding-right: 2px;
+}
+
+.loop__state {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.loop__stats,
+.loop__row,
+.loop__log {
+  min-width: 0;
+}
+
+/* --------------------------------------------------------------------------
+   Technicals strip
+   One line under the quote strip. It exists so a trader can judge "stretched or
+   quiet" before opening the backtest pane; nothing here is clickable.
+   -------------------------------------------------------------------------- */
+
+.ta-strip {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 4px 2px 0;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.ta-strip--muted {
+  opacity: 0.35;
+}
+
+.ta-strip__item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.ta-strip__item em {
+  font-style: normal;
+  font-size: 9px;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  opacity: 0.45;
+}
+
+.ta-strip__item b {
+  font-weight: 600;
+}
+
+/* --------------------------------------------------------------------------
+   Strategy screen
+   Four rules, three windows each. The holdout column is the point: it is the
+   only number produced by bars the strategy never saw.
+   -------------------------------------------------------------------------- */
+
+.screen {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.screen__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.screen__title {
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.9px;
+  text-transform: uppercase;
+  opacity: 0.45;
+}
+
+.screen__meta {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  opacity: 0.45;
+}
+
+.screen__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.screen__table th,
+.screen__table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 10.5px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.screen__table thead th {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  opacity: 0.45;
+}
+
+.screen__table td.cell-num,
+.screen__table th.cell-num {
+  text-align: right;
+}
+
+.screen__pick {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+@media (hover: hover) {
+  .screen__pick:hover {
+    text-decoration: underline;
+  }
+}
+
+/* Parameter sweep: same table rhythm as the screen, ranked by Sharpe. */
+.sweep {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sweep__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sweep__title {
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.9px;
+  text-transform: uppercase;
+  opacity: 0.45;
+}
+
+.sweep__meta {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  opacity: 0.45;
+}
+
+.sweep__empty {
+  font-size: 10.5px;
+  opacity: 0.55;
+  padding: 6px 2px;
+}
+
+.sweep__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.sweep__table th,
+.sweep__table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 10.5px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.sweep__table thead th {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  opacity: 0.45;
+}
+
+.sweep__table td.cell-num,
+.sweep__table th.cell-num {
+  text-align: right;
+}
+
+.sweep__pick {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+@media (hover: hover) {
+  .sweep__pick:hover {
+    text-decoration: underline;
+  }
 }

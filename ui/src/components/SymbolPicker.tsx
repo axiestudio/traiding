@@ -9,7 +9,51 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 
 import { api, type AssetRow } from '../api'
 
-const POPULAR = ['AAPL', 'NVDA', 'MSFT', 'TSLA', 'SPY', 'QQQ', 'AMZN', 'META', 'GOOGL', 'AMD']
+type PickerRow = AssetRow & { note?: string }
+
+const equity = (symbol: string, note?: string): PickerRow => ({
+  symbol,
+  exchange: '',
+  class: 'us_equity',
+  tradable: true,
+  fractionable: false,
+  shortable: false,
+  easy_to_borrow: false,
+  note,
+})
+
+// Gold is the one commodity Alpaca quotes directly: PAXG is a gold-backed token
+// trading 24/7 as a crypto pair, while GLD and IAU are the equity-market ETFs.
+const GOLD_ROWS: PickerRow[] = [
+  {
+    ...equity('PAXG/USD', 'Gold · 24/7'),
+    class: 'crypto',
+    fractionable: true,
+  },
+  { ...equity('GLD', 'Gold ETF'), exchange: 'ARCA' },
+  { ...equity('IAU', 'Gold ETF'), exchange: 'ARCA' },
+]
+
+const ALIASES: Record<string, string> = {
+  'PAXG/USD': 'GOLD XAU PAXG',
+  GLD: 'GOLD GLD',
+  IAU: 'GOLD IAU',
+}
+
+const POPULAR: PickerRow[] = [
+  ...GOLD_ROWS,
+  ...['AAPL', 'NVDA', 'MSFT', 'TSLA', 'SPY', 'QQQ', 'AMZN', 'META', 'GOOGL', 'AMD'].map(
+    (symbol) => equity(symbol),
+  ),
+]
+
+function matchesLocal(row: PickerRow, needle: string): boolean {
+  return (
+    row.symbol.includes(needle) ||
+    (row.note ?? '').toUpperCase().includes(needle) ||
+    (ALIASES[row.symbol] ?? '').includes(needle)
+  )
+}
 
 interface SymbolPickerProps {
   value: string
@@ -20,6 +64,7 @@ export function SymbolPicker({ value, onChange }: SymbolPickerProps) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [assets, setAssets] = useState<AssetRow[]>([])
+  const [watched, setWatched] = useState<string[]>([])
   const [loading, setLoading] = useState(false)
   const [active, setActive] = useState(0)
 
@@ -27,18 +72,48 @@ export function SymbolPicker({ value, onChange }: SymbolPickerProps) {
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
 
-  const rows: AssetRow[] =
-    query.trim() === ''
-      ? POPULAR.map((symbol) => ({
-          symbol,
-          exchange: '',
-          class: '',
-          tradable: true,
-          fractionable: false,
-          shortable: false,
-          easy_to_borrow: false,
-        }))
-      : assets
+  const needle = query.trim().toUpperCase()
+  const local = needle === '' ? POPULAR : GOLD_ROWS.filter((row) => matchesLocal(row, needle))
+  // Watched symbols come first on the empty query: the list someone actually
+  // looks at should open with the names they pinned.
+  const watchedRows: PickerRow[] = watched.map((symbol) => ({
+    ...equity(symbol, 'Watched'),
+    class: symbol.includes('/') ? 'crypto' : 'us_equity',
+  }))
+  const shortlist: PickerRow[] = needle === ''
+    ? [
+        ...watchedRows,
+        ...local.filter((row) => !watched.includes(row.symbol)),
+      ]
+    : local
+  // Local gold aliases stay available even when the equity search has no hit.
+  const rows: PickerRow[] =
+    needle === ''
+      ? shortlist
+      : [
+          ...shortlist,
+          ...assets.filter(
+            (asset) => !shortlist.some((row) => row.symbol === asset.symbol),
+          ),
+        ]
+
+  // The watchlist is small and local; load it when the picker opens, not on
+  // every keystroke.
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    api
+      .getWatchlist()
+      .then((list) => {
+        if (!cancelled) setWatched(list)
+      })
+      .catch(() => {
+        if (!cancelled) setWatched([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open])
 
   // Fetch when the query changes. The empty query is the static shortlist, so
   // opening the picker never waits on a network round trip.
@@ -156,8 +231,8 @@ export function SymbolPicker({ value, onChange }: SymbolPickerProps) {
                 onClick={() => choose(asset.symbol)}
               >
                 <span className="symbol-picker__symbol">{asset.symbol}</span>
-                {asset.exchange ? (
-                  <span className="symbol-picker__meta">{asset.exchange}</span>
+                {(asset.note ?? asset.exchange) ? (
+                  <span className="symbol-picker__meta">{asset.note ?? asset.exchange}</span>
                 ) : null}
               </button>
             ))}

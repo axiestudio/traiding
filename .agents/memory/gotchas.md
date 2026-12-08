@@ -300,6 +300,33 @@ connection (406), so a stale instance can keep the first from live data.
 header price; REST quote polling stops while the market socket is live. Latest
 quotes request `feed=iex`.
 
+## 28. Chart axis stranded on the previous price band
+
+**Symptom:** GOOGL trades at 294 but the right axis reads 600–900 (or 1000 to
+−200) from the ticker viewed before; candles sit squashed at one edge.
+
+**Cause:** dragging the price axis switches Lightweight Charts `autoScale` off.
+The flag survives `setData`, so a symbol or range change keeps the old band.
+
+**Fix:** `rightPriceScale.autoScale: true`, disable
+`axisPressedMouseMove.price`, and re-apply `applyOptions({ autoScale: true })`
+after every `setData`. Double-click calls `fitContent` and re-arms autoscale.
+Guard with GOOGL `5Y`: the axis must span roughly 82–408, not the prior ticker.
+
+## 29. Crypto pair rejected by the equity symbol parser
+
+**Symptom:** `PAXG/USD` fails with “not a valid US equity symbol”; no bars,
+quote or stream, even though Alpaca returns crypto data for the paper key.
+
+**Cause:** `apca::asset::Symbol` only accepts upper-case alphabetic equity
+tickers. Crypto REST lives on v1beta3 and its websocket uses a different URL,
+neither of which the equity SDK client exposes.
+
+**Fix:** `normalize_market_symbol` accepts `BASE/QUOTE`; `src/crypto.rs` calls
+the v1beta3 bars/latest-quote endpoints and raw `/v2/orders`;
+`stream.rs` connects `RealtimeData<CustomUrl<CryptoUrl>>` and reconnects when
+the symbol class changes. Never send a crypto pair through `asset::Symbol`.
+
 ## 25. Agent failure looks like an empty bubble
 
 **Symptom:** a bad key, rate limit or provider outage ends the turn, but the
@@ -310,3 +337,98 @@ thread shows nothing and the pane looks stuck.
 
 **Fix:** render `MessagePrimitive.Error` and read `status.error` through
 `useAuiState`. `?mock=agent-error` exercises the path without a key.
+
+## 30. Replay pane must not compute equity
+
+**Symptom:** after adding manual replay, a rewind showed a different equity than
+the same bar during the forward run.
+
+**Cause:** a first version folded decisions in TypeScript to save IPC round trips.
+
+**Fix:** never. `equityCurve[i]` and each `Decision`'s `cashAfter`/`qtyAfter` come
+from the engine; the pane only picks the index. If a number is missing from the
+result, add it to `Metrics`/`Decision`, not to the component.
+
+## 31. TradingView iframe blank in a strict CSP
+
+**Symptom:** the `TV` chart mounts a blank rectangle; the footer link renders.
+
+**Cause:** no `frame-src` in `tauri.conf.json`, so the webview blocks the frame.
+
+**Fix:** add `frame-src https://www.tradingview.com` and nothing else. Do not add
+the loader script (`s3.tradingview.com`) to `script-src` — the iframe URL form
+needs no third-party script. A slow or offline widget shows
+`TV needs internet · switch to Chart` after 6 s, and the `Chart` tab keeps working.
+
+## 32. `BacktestResult` is nested — old flat fields are gone
+
+**Symptom:** a screen renders `undefined` or `NaN` after the metrics refactor.
+
+**Cause:** `totalReturnPct`, `winRatePct`, `trades` etc. now live under
+`result.metrics`, and `days`/`mode`/`decisions`/`rejections` are new top-level
+fields.
+
+**Fix:** read `result.metrics.*`. The mock in `ui/src/dev/mockTauri.ts` returns
+the same shape; if the mock disagrees with Rust, the mock is wrong.
+
+## 33. The loop must call `place_market_notional`, never build its own order
+
+**Symptom:** a loop order fills differently from the same trade clicked in the
+ticket, or a crypto symbol fails only from the loop.
+
+**Cause:** the first draft re-derived `order::CreateReqInit` by hand and skipped
+the crypto branch, so `PAXG/USD` tried the equity endpoint.
+
+**Fix:** `src/loop_engine.rs` calls `commands::place_market_notional` and
+`commands::close_symbol`. If a new order shape is needed, change the helper and
+both callers together. Same rule for closing: one helper, two call sites.
+
+## 34. A Vite HMR save can leave a module without its export
+
+**Symptom:** the dev page goes blank and the console says
+`does not provide an export named 'BacktestPanel'` (or any component) even though
+`npm run typecheck` passes.
+
+**Cause:** the dev server kept a module graph from an intermediate save.
+
+**Fix:** restart `npm --prefix ui run dev`. Do not chase the component. When a
+screenshot comes back blank, check the console first — this is gotcha 34, not a
+rendering bug.
+
+## 35. An indicator before its warm-up is noise, not a value
+
+**Symptom:** a new strategy fires on bar 3 of a series and the backtest books a
+trade on an RSI computed from two changes.
+
+**Cause:** the `ta` crate returns a value from the first bar by design (it does no
+validation and no warm-up).
+
+**Fix:** every series in `src/indicators.rs` returns `Option<f64>` and masks the
+first N values; strategies treat `None` as "cannot decide". Never unwrap an
+indicator without checking `is_warm`/`None` — the type is the guard, so a bare
+`f64` here is the bug.
+
+## 36. The loop and the backtest must read the same regime
+
+**Symptom:** the loop takes a trade the backtest never would, or vice versa.
+
+**Cause:** someone added a signal inline in `loop_engine::evaluate` (the first
+draft did, with its own SMA helper).
+
+**Fix:** both call `strategy::Regimes`. The backtest reads `transition(i)`, the
+loop reads `current()`. If a new rule is needed, add it to `strategy::regime()`
+and to its warm-up in `warmup_for`.
+
+## 37. A fresh screenshot target is blank and clicks are "not found"
+
+**Symptom:** `tools/shots/shoot.mjs` prints `click "Backtest" not found` and the
+PNG is a uniform dark rectangle, even though `curl localhost:1420` answers 200.
+
+**Cause:** a cold Vite module graph (right after a restart, or a new Chrome
+target) takes several seconds to transform the first request; the screenshot
+fires before React mounts, so `querySelectorAll` finds no rail tabs.
+
+**Fix:** pass `--wait 7000`. This is distinct from gotcha 34 (a *warm* server
+serving a stale graph): restart the dev server for that, wait longer for this.
+When asserting DOM rather than pixels, a programmatic `click()` on the element
+also avoids the "not found" false negative.

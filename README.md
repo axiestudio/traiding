@@ -1,7 +1,8 @@
 # traiding
 
-An Alpaca trading terminal as a **single Rust desktop app**. A live IEX chart,
-positions, orders, an order ticket and a backtester live in one native window;
+An Alpaca trading terminal as a **single Rust desktop app**. Live IEX equity and
+24/7 crypto charts, positions, orders, an order ticket and a backtester live in
+one native window;
 there is no server, no port and no browser tab. Credentials never reach the
 webview; a successful connect stores the Alpaca key pair in the app-config
 `.env` (0600). Preferences, market history and backtest results live in a local
@@ -96,14 +97,16 @@ resets local state and history.
 | Pane | Content |
 | --- | --- |
 | Top bar | Paper/live badge, market clock, live-feed indicator, equity, buying power, disconnect |
-| Chart | TradingView Lightweight Charts candles + volume, crosshair OHLCV legend, `1D`/`1M`/`6M`/`1Y`/`5Y` ranges, realtime IEX bid/ask/mid strip, live last candle |
-| Blotter | Positions with unrealized P/L and one-click close; orders with status badges and cancel; refreshes on order events |
-| Ticket | Buy/sell, market/limit/stop/stop-limit, shares or notional, TIF, buying-power estimate |
+| Chart | TradingView Lightweight Charts candles + volume, crosshair OHLCV legend, `1D`/`1M`/`6M`/`1Y`/`5Y` ranges, realtime bid/ask/mid strip, price axis always follows the visible bars, live last candle |
+| Blotter | Positions with day and total P/L and a two-click close; orders with TIF, submitted time, status badges and cancel; open/all filter; refreshes on order events |
+| Ticket | Buy/sell, market/limit/stop/stop-limit, shares or notional, TIF, buying-power estimate; GTC/IOC for crypto |
 | Backtest | SMA crossover on daily bars, return / benchmark / drawdown / win-rate metrics, equity curve, recent trades |
 | Agent | BYOK chat over the account: quotes, bars, positions, orders, news, calendar; read-only tools |
 
-`Ctrl`/`Cmd`+`K` opens the symbol selector. The symbol, chart range and blotter
-tab are restored on the next launch.
+`Ctrl`/`Cmd`+`K` opens the symbol selector. Gold is `PAXG/USD` (gold-backed
+token, 24/7) or `GLD`/`IAU` for the equity ETFs. Drag the chart/blotter and
+chart/rail dividers to resize; the symbol, range, tab and pane sizes are
+restored on the next launch.
 
 ## Architecture
 
@@ -155,7 +158,8 @@ src/main.rs        thin binary → traiding_lib::run()
 src/lib.rs         window setup, env-credential bootstrap, storage + commands
 src/config.rs      app-config .env merge/write at 0600
 src/commands.rs    IPC handlers for session, account, orders, bars, quotes
-src/stream.rs      IEX quote/trade + order-update websockets → Tauri events
+src/crypto.rs      Alpaca v1beta3 crypto bars, quotes and orders
+src/stream.rs      IEX/crypto quote/trade + order-update websockets → Tauri events
 src/backtest.rs    SMA crossover engine, metrics, equity curve, run command
 src/state.rs       session, streams, asset cache, storage handle
 src/storage.rs     SQLite schema, migrations, snapshots, backtests
@@ -177,13 +181,17 @@ install.sh         curl installer
 - Linux only for now: the bundle targets are `deb`, `appimage` and `rpm`, and the
   installer probes for `webkit2gtk-4.1`. The Rust and React code itself is
   portable.
-- US equities only; the symbol parser is scoped to that.
-- Market data uses the IEX feed, the only realtime equities feed on Alpaca's
-  Basic plan. SIP is 15 minutes delayed on Basic and realtime on Algo Trader
-  Plus. The quote/trade socket is IEX-only; bars are regular-session only.
+- US equities plus Alpaca crypto pairs. Gold trades as `PAXG/USD` 24/7; `GLD`
+  and `IAU` are the equity-market ETF alternatives.
+- Equity market data uses the IEX feed, the only realtime equities feed on
+  Alpaca's Basic plan. SIP is 15 minutes delayed on Basic and realtime on Algo
+  Trader Plus. The equity quote/trade socket is IEX-only; bars are
+  regular-session only. Crypto bars and quotes use the v1beta3 endpoints and are
+  live around the clock.
 - REST polling remains at 15s/20s as a fallback when the socket is offline.
 - Backtesting supports one long-only strategy (SMA crossover), daily bars and
-  one symbol at a time. It is not an optimiser or a portfolio simulator.
+  one symbol at a time, equities or crypto. It is not an optimiser or a
+  portfolio simulator.
 - The agent needs an OpenRouter key and is read-only; free models rate-limit.
 - The Alpaca CLI is fetched into `binaries/` and shipped as an app resource at
   `usr/lib/traiding/bin/alpaca`, never on `PATH`. Only the agent's Rust-side

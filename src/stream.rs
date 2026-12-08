@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 use apca::api::v2::updates::OrderUpdates;
-use apca::data::v2::stream::{self, Data, IEX, MarketData, RealtimeData};
+use apca::data::v2::stream::{self, CustomUrl, Data, IEX, MarketData, RealtimeData};
 use futures::StreamExt;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -59,9 +59,10 @@ struct QuoteEvent {
     time: String,
     bid: f64,
     ask: f64,
-    bid_size: u64,
-    ask_size: u64,
+    bid_size: f64,
+    ask_size: f64,
     mid: f64,
+    spread_bps: f64,
 }
 
 #[derive(Clone, Serialize)]
@@ -70,7 +71,7 @@ struct TradeEvent {
     symbol: String,
     time: String,
     price: f64,
-    size: u64,
+    size: f64,
 }
 
 #[derive(Clone, Serialize)]
@@ -128,6 +129,18 @@ pub fn feed_state() -> FeedStatus {
     }
 }
 
+/// Alpaca's crypto feed uses the same handshake and message protocol as the
+/// equity stream, but lives on its own v1beta3 URL. `CustomUrl` lets the SDK
+/// connect to it without a second websocket implementation.
+#[derive(Default)]
+struct CryptoUrl;
+
+impl ToString for CryptoUrl {
+    fn to_string(&self) -> String {
+        "wss://stream.data.alpaca.markets/v1beta3/crypto/us".into()
+    }
+}
+
 fn market_data(symbol: &str) -> MarketData {
     let mut data = MarketData::default();
     data.set_quotes(vec![symbol.to_string()]);
@@ -137,16 +150,6 @@ fn market_data(symbol: &str) -> MarketData {
 
 fn number(value: &num_decimal::Num) -> f64 {
     value.to_string().parse().unwrap_or_default()
-}
-
-fn whole(value: &num_decimal::Num) -> u64 {
-    value
-        .to_string()
-        .parse::<f64>()
-        .ok()
-        .filter(|n| *n > 0.0)
-        .map(|n| n as u64)
-        .unwrap_or(0)
 }
 
 /// Market quotes and trades for one symbol, reconnecting forever until aborted.
@@ -161,11 +164,16 @@ pub async fn market_loop(
         status(&app, "market", "connecting");
         let mut symbol = symbol_rx.borrow().clone();
 
-        let (mut stream, mut subscription) = match session
-            .client
-            .subscribe::<RealtimeData<IEX>>()
-            .await
-        {
+        let pair = if symbol.contains('/') {
+            session
+                .client
+                .subscribe::<RealtimeData<CustomUrl<CryptoUrl>>>()
+                .await
+        } else {
+            session.client.subscribe::<RealtimeData<IEX>>().await
+        };
+
+        let (mut stream, mut subscription) = match pair {
             Ok(pair) => pair,
             Err(err) => {
                 warn!(%err, "market stream could not connect");
@@ -233,9 +241,10 @@ pub async fn market_loop(
                                 time: quote.timestamp.to_rfc3339(),
                                 bid,
                                 ask,
-                                bid_size: whole(&quote.bid_size),
-                                ask_size: whole(&quote.ask_size),
+                                bid_size: number(&quote.bid_size),
+                                ask_size: number(&quote.ask_size),
                                 mid,
+                                spread_bps: crate::commands::Quote::spread_bps(bid, ask, mid),
                             };
                             if let Err(err) = app.emit(EVENT_QUOTE, event) {
                                 debug!(%err, "quote event not delivered");
@@ -246,7 +255,7 @@ pub async fn market_loop(
                                 symbol: trade.symbol,
                                 time: trade.timestamp.to_rfc3339(),
                                 price: number(&trade.trade_price),
-                                size: whole(&trade.trade_size),
+                                size: number(&trade.trade_size),
                             };
                             if let Err(err) = app.emit(EVENT_TRADE, event) {
                                 debug!(%err, "trade event not delivered");
@@ -272,6 +281,13 @@ pub async fn market_loop(
             let Some(next) = pending_symbol.take() else {
                 continue;
             };
+
+            // One socket is either equities or crypto. Switching class needs a
+            // fresh connect against the other source, so fall out to the
+            // reconnect loop instead of sending an invalid subscription.
+            if next.contains('/') != symbol.contains('/') {
+                break;
+            }
 
             let old = market_data(&symbol);
             let _ = stream::drive(Box::pin(subscription.unsubscribe(&old)), &mut stream).await;

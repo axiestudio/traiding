@@ -7,6 +7,7 @@ use apca::{ApiInfo, Client};
 use tauri::AppHandle;
 use tokio::sync::watch;
 
+use crate::commands::Bar;
 use crate::error::AppError;
 use crate::storage::Storage;
 use crate::stream::{self, MarketStream, OrdersStream};
@@ -118,10 +119,23 @@ struct AssetsCache {
     fetched_at: Instant,
 }
 
+/// Daily bars for one symbol, kept just long enough to make an interactive
+/// replay cheap. The backtest pane re-evaluates after every decision, and
+/// refetching a year of candles per click is both slow and rate-limit waste.
+const BARS_CACHE_TTL: Duration = Duration::from_secs(60);
+
+struct BarsCache {
+    symbol: String,
+    days: i64,
+    bars: Vec<Bar>,
+    fetched_at: Instant,
+}
+
 #[derive(Default)]
 struct Inner {
     session: Option<Arc<Session>>,
     assets: Option<AssetsCache>,
+    bars: Option<BarsCache>,
     storage: Option<Arc<Storage>>,
     market_stream: Option<MarketStream>,
     order_stream: Option<OrdersStream>,
@@ -130,11 +144,20 @@ struct Inner {
 #[derive(Default)]
 pub struct AppState {
     inner: RwLock<Inner>,
+    /// The supervised tick loop. Separate from `Inner` so a running task can hold
+    /// an `Arc` to it while commands read its status without a lock ordering
+    /// problem.
+    loop_engine: std::sync::Arc<crate::loop_engine::LoopEngine>,
 }
 
 impl AppState {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The loop engine handle. Cloning is cheap and shares the same state.
+    pub fn loop_engine(&self) -> std::sync::Arc<crate::loop_engine::LoopEngine> {
+        self.loop_engine.clone()
     }
 
     /// Attach the local database once, during setup. Survives disconnect so
@@ -156,6 +179,7 @@ impl AppState {
         // The asset list is account agnostic, but invalidating on reconnect
         // avoids ever serving data fetched under a previous session.
         inner.assets = None;
+        inner.bars = None;
     }
 
     pub fn clear_session(&self) {
@@ -163,6 +187,27 @@ impl AppState {
         stop_streams(&mut inner);
         inner.session = None;
         inner.assets = None;
+        inner.bars = None;
+    }
+
+    /// Daily bars from the short-lived cache, if they are still fresh for this
+    /// exact symbol and range. A different range is a miss, not a resize: the
+    /// backtest must not silently run on the wrong window.
+    pub fn cached_bars(&self, symbol: &str, days: i64) -> Option<Vec<Bar>> {
+        let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
+        let cache = inner.bars.as_ref()?;
+        let fresh = cache.fetched_at.elapsed() < BARS_CACHE_TTL;
+        (fresh && cache.symbol == symbol && cache.days == days).then(|| cache.bars.clone())
+    }
+
+    pub fn store_bars(&self, symbol: &str, days: i64, bars: &[Bar]) {
+        let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        inner.bars = Some(BarsCache {
+            symbol: symbol.to_string(),
+            days,
+            bars: bars.to_vec(),
+            fetched_at: Instant::now(),
+        });
     }
 
     /// Start the quote/trade feed, or repoint it at a new symbol.

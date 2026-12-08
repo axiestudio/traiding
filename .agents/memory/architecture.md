@@ -36,7 +36,8 @@ traiding/
 │   ├── main.rs          (10)   just calls traiding_lib::run()
 │   ├── lib.rs                  tracing, storage open, env pre-auth, window, registry
 │   ├── commands.rs             IPC handlers — session, account, orders, bars, quotes
-│   ├── stream.rs               IEX quote/trade + order-update websocket loops
+│   ├── crypto.rs               v1beta3 crypto bars, quotes and raw orders
+│   ├── stream.rs               IEX/crypto quote/trade + order-update websocket loops
 │   ├── backtest.rs             SMA crossover engine + run_backtest command
 │   ├── state.rs                AppState: Session, stream handles, asset cache, Storage
 │   ├── storage.rs              bundled SQLite: schema v2, migrations, snapshots, backtests
@@ -70,6 +71,7 @@ traiding/
 │           ├── Blotter.tsx        tabs: positions | orders
 │           ├── PositionsTable.tsx holdings + "close" liquidate action
 │           ├── OrdersTable.tsx    order history + cancel, status→badge colours
+│           ├── Splitter.tsx       draggable chart/blotter and rail dividers
 │           ├── OrderTicket.tsx    ⭐ the only place that can spend money
 │           ├── BacktestPanel.tsx  SMA form, metrics, trade list
 │           ├── EquityChart.tsx    strategy vs buy-and-hold line chart
@@ -131,13 +133,19 @@ needs data, it goes through `api.ts` or it does not get data.
 ## Realtime streams
 
 `connect` (and environment pre-auth) starts the order-update socket. The chart
-symbol effect calls `set_stream_symbol`, which starts or repoints the IEX quote/
-trade socket. Both loops live in `src/stream.rs`, emit `stream:status`, and
-reconnect with 2–30 s backoff. Disconnect aborts both tasks.
+symbol effect calls `set_stream_symbol`, which starts or repoints the quote/trade
+socket. Both loops live in `src/stream.rs`, emit `stream:status`, and reconnect
+with 2–30 s backoff. Disconnect aborts both tasks.
 
 IEX is the only realtime equities feed on Alpaca's Basic plan. SIP is 15 minutes
 delayed on Basic and realtime on Algo Trader Plus, so every bars and latest-quote
-request pins `feed=iex`; the websocket is `RealtimeData<IEX>`.
+request pins `feed=iex`; the equity websocket is `RealtimeData<IEX>`.
+
+Crypto (`PAXG/USD` and other pairs) uses `RealtimeData<CustomUrl<CryptoUrl>>` on
+`wss://stream.data.alpaca.markets/v1beta3/crypto/us`, plus the v1beta3 REST
+bars/quotes and raw `/v2/orders` calls in `src/crypto.rs`. One socket is either
+equities or crypto; switching class reconnects, it never mixes subscriptions.
+A crypto symbol contains `/`; `normalize_market_symbol` accepts both classes.
 
 | Event | Payload |
 | --- | --- |
@@ -210,7 +218,7 @@ OpenRouter rejects a turn. `StreamEvent` uses `rename_all_fields` as well as
 | add a backend call | handler in `commands.rs` → register in `lib.rs` → wrapper in `api.ts` → consume in `App.tsx` |
 | change a wire struct | `commands.rs` (keep `#[serde(rename_all = "camelCase")]`) + `api.ts` interface + the contract test |
 | add a pane | new file in `components/`, add `.pane--x` + `grid-template-areas` in `styles.css` |
-| change layout proportions | `styles.css` `.terminal`: `340px` ticket column, `248px` blotter row |
+| change layout proportions | `App.tsx` pane bounds + `styles.css` `.terminal` grid areas |
 | add persistence | `storage.rs`, then bump `SCHEMA_VERSION`; rules in [storage.md](storage.md) |
 | change startup auth | `lib.rs` `preauthenticate` |
 | add an agent tool | `tool_specs()` + a `match` arm in `dispatch` (`src/agent.rs`) |

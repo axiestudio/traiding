@@ -18,9 +18,9 @@ src/main.tsx        Theme wrapper + styles.css
 src/App.tsx         owns session, polling, symbol/range, saved preferences
 src/api.ts          THE IPC boundary — every invoke/listen lives here
 src/styles.css      only what a design system cannot know
-src/components/     TopBar ConnectDialog ChartPanel PriceChart
+src/components/     TopBar ConnectDialog ChartPanel PriceChart TvChart
                     PositionsTable OrdersTable OrderTicket Blotter
-                    BacktestPanel EquityChart
+                    BacktestPanel MetricsGrid ReplayPanel EquityChart
 ```
 
 ## Rules
@@ -45,7 +45,29 @@ deliberate rate-limit headroom and the fallback when a socket drops. Do not lowe
 it without checking Alpaca's limits.
 
 The right rail is a `Trade | Backtest | Agent` segmented control; all three panes
-live in the same 340 px column and the rail body scrolls at 1080×720.
+live in the same 340 px column and the rail body scrolls at 1080×720. Backtest
+itself has `Auto | Manual`; both stay mounted so a mode switch keeps the run and
+the replay decisions.
+
+**Replay is engine-driven.** `ReplayPanel` owns the cursor and the decision list
+and calls `replay_backtest` after every decision. It reads equity, cash and
+quantity from the returned curve/decisions and never folds trades itself
+(gotcha 30). Bar range changes drop the decisions, because a decision outside the
+window is not a valid study.
+
+**The chart has two surfaces.** `ChartPanel` renders `PriceChart` (bundled) or
+`TvChart` (iframe). The choice persists as `uiState.chartEngine`. `TvChart` is a
+third-party document: no app state crosses into it, and the iframe is keyed by
+symbol so a change remounts it.
+
+**The watch tab owns its own polling.** `WatchPanel` is mounted only while the
+`Watch` blotter tab is open, so its 20 s snapshot refresh stops the moment the
+person looks elsewhere. It calls one Rust command (`watchlist_quotes`) that makes
+at most two network requests, and it never touches the order path.
+
+**Stored runs are reopened, not re-run.** The backtest `Recent` list calls
+`list_backtests` then `get_backtest(id)`; the row already holds the whole result,
+so opening a past run costs no bar fetch and cannot drift from what was shown.
 
 **Preferences are debounced.** `App.tsx` reads `get_ui_state` on mount, then a
 500 ms effect saves symbol/range/tab. Gate saves with the `prefsReady` state;

@@ -6,12 +6,13 @@
  * backend themselves, which keeps the polling policy in one place.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { SegmentedControl } from '@astryxdesign/core/SegmentedControl'
 import { SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { useToast } from '@astryxdesign/core/Toast'
 
-import { api, apiError, onEvent } from './api'
+import { api, apiError, isCrypto, num, onEvent } from './api'
+import { openUrl } from '@tauri-apps/plugin-opener'
 import { AgentPanel } from './agent'
 import type {
   Bar,
@@ -25,17 +26,31 @@ import type {
 } from './api'
 import { BacktestPanel } from './components/BacktestPanel'
 import { Blotter, type BlotterTab } from './components/Blotter'
-import { ChartPanel, RANGES, type RangeId } from './components/ChartPanel'
+import { ChartPanel, RANGES, type ChartEngine, type RangeId } from './components/ChartPanel'
 import { ConnectDialog } from './components/ConnectDialog'
+import { LoopPanel } from './components/LoopPanel'
 import { OrderTicket } from './components/OrderTicket'
+import { Splitter } from './components/Splitter'
 import { TopBar } from './components/TopBar'
 
 const OVERVIEW_INTERVAL_MS = 15_000
 const QUOTE_INTERVAL_MS = 20_000
 
+// Pane bounds keep the chart usable at the 1080×720 window minimum.
+const DEFAULT_RAIL_WIDTH = 340
+const MIN_RAIL_WIDTH = 280
+const MAX_RAIL_WIDTH = 560
+const DEFAULT_BLOTTER_HEIGHT = 248
+const MIN_BLOTTER_HEIGHT = 140
+const MAX_BLOTTER_HEIGHT = 520
+
+function clampPane(value: number, min: number, max: number): number {
+  return Math.round(Math.min(max, Math.max(min, value)))
+}
+
 const DISCONNECTED: SessionInfo = { connected: false, paper: true }
 
-type RailTab = 'trade' | 'backtest' | 'agent'
+type RailTab = 'trade' | 'backtest' | 'loop' | 'agent'
 type FeedState = { market: StreamStatus['state']; orders: StreamStatus['state'] }
 const FEED_OFF: FeedState = { market: 'offline', orders: 'offline' }
 const FEED_CONNECTING: FeedState = { market: 'connecting', orders: 'connecting' }
@@ -101,8 +116,11 @@ export function App() {
   const [chartLoading, setChartLoading] = useState(false)
   const [chartError, setChartError] = useState<string | null>(null)
   const [blotterTab, setBlotterTab] = useState<BlotterTab>('positions')
+  const [chartEngine, setChartEngine] = useState<ChartEngine>('lwc')
   const [railTab, setRailTab] = useState<RailTab>('trade')
   const [feed, setFeed] = useState<FeedState>(FEED_OFF)
+  const [railWidth, setRailWidth] = useState(DEFAULT_RAIL_WIDTH)
+  const [blotterHeight, setBlotterHeight] = useState(DEFAULT_BLOTTER_HEIGHT)
   const [closingSymbol, setClosingSymbol] = useState<string | null>(null)
   const [cancelingId, setCancelingId] = useState<string | null>(null)
 
@@ -128,6 +146,14 @@ export function App() {
   const clock = overview?.clock?.ok ? (overview.clock.data ?? null) : null
   const positions = overview?.positions?.ok ? (overview.positions.data ?? []) : []
   const orders = overview?.orders?.ok ? (overview.orders.data ?? []) : []
+  const positionsError =
+    overview?.positions && !overview.positions.ok
+      ? (overview.positions.error ?? 'Positions unavailable.')
+      : null
+  const ordersError =
+    overview?.orders && !overview.orders.ok
+      ? (overview.orders.error ?? 'Orders unavailable.')
+      : null
 
   // Prefer a live trade, then a two-sided live quote, then the last close. A
   // one-sided after-hours quote must not pull the header to the bid.
@@ -204,6 +230,23 @@ export function App() {
         if (prefs.symbol) setSymbol(prefs.symbol)
         if (prefs.range) setRange(prefs.range as RangeId)
         if (prefs.blotterTab) setBlotterTab(prefs.blotterTab as BlotterTab)
+        if (prefs.chartEngine === 'tv') setChartEngine('tv')
+        if (
+          prefs.railTab === 'trade' ||
+          prefs.railTab === 'backtest' ||
+          prefs.railTab === 'loop' ||
+          prefs.railTab === 'agent'
+        ) {
+          setRailTab(prefs.railTab)
+        }
+        if (typeof prefs.railWidth === 'number') {
+          setRailWidth(clampPane(prefs.railWidth, MIN_RAIL_WIDTH, MAX_RAIL_WIDTH))
+        }
+        if (typeof prefs.blotterHeight === 'number') {
+          setBlotterHeight(
+            clampPane(prefs.blotterHeight, MIN_BLOTTER_HEIGHT, MAX_BLOTTER_HEIGHT),
+          )
+        }
       }
       // Only persist after a successful read; otherwise a missing database
       // would log a rejected write on every change.
@@ -234,11 +277,16 @@ export function App() {
     if (!prefsReady) return
     const timer = window.setTimeout(() => {
       void api
-        .saveUiState({ symbol, range, blotterTab })
+        .saveUiState({ symbol, range, blotterTab, railWidth, blotterHeight, chartEngine, railTab })
         .catch((err) => console.warn('preferences not saved:', apiError(err)))
     }, 500)
     return () => window.clearTimeout(timer)
-  }, [prefsReady, symbol, range, blotterTab])
+  }, [prefsReady, symbol, range, blotterTab, railWidth, blotterHeight, chartEngine, railTab])
+
+  // The webview never navigates to a third party; links go to the OS browser.
+  const openExternal = useCallback((url: string) => {
+    void openUrl(url).catch((err) => console.warn('link not opened:', err))
+  }, [])
 
   function handleConnected(next: SessionInfo) {
     setSession(next)
@@ -323,6 +371,7 @@ export function App() {
           bid_size: quote.bidSize,
           ask_size: quote.askSize,
           mid: quote.mid,
+          spreadBps: quote.spreadBps,
         })
       }
 
@@ -436,6 +485,34 @@ export function App() {
     }
   }, [connected, symbol, feed.market, loadOverview, loadQuote])
 
+  // Price alerts are checked on their own cadence, against a batched snapshot of
+  // the alert symbols. A fired alert is a toast, never an order.
+  useEffect(() => {
+    if (!connected) return
+    let cancelled = false
+    const tick = async () => {
+      try {
+        const fired = await api.checkAlerts()
+        if (cancelled) return
+        for (const alert of fired) {
+          const at = alert.triggeredPrice != null ? ` \u00b7 ${alert.triggeredPrice.toFixed(2)}` : ''
+          toast({
+            body: `${alert.symbol} ${alert.direction} ${alert.price}${at}`,
+            isAutoHide: true,
+          })
+        }
+      } catch {
+        // Alerts are best-effort; a failed check must not spam the UI.
+      }
+    }
+    const timer = window.setInterval(tick, 20_000)
+    void tick()
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [connected, toast])
+
   // -------------------------------------------------------------------------
   // Actions
   // -------------------------------------------------------------------------
@@ -503,10 +580,19 @@ export function App() {
         account={account}
         clock={clock}
         feedLive={feedLive}
+        isCrypto={isCrypto(symbol)}
         onDisconnect={handleDisconnect}
       />
 
-      <main className="terminal">
+      <main
+        className="terminal"
+        style={
+          {
+            '--rail-width': `${railWidth}px`,
+            '--blotter-height': `${blotterHeight}px`,
+          } as CSSProperties
+        }
+      >
         <section className="pane pane--chart">
           <ChartPanel
             symbol={symbol}
@@ -518,10 +604,24 @@ export function App() {
             loading={chartLoading}
             error={chartError}
             isLive={feed.market === 'live'}
+            chartEngine={chartEngine}
             onSymbolChange={setSymbol}
             onRangeChange={setRange}
+            onChartEngineChange={setChartEngine}
+            onOpenExternal={openExternal}
           />
         </section>
+
+        <Splitter
+          orientation="vertical"
+          label="Resize rail"
+          value={railWidth}
+          min={MIN_RAIL_WIDTH}
+          max={MAX_RAIL_WIDTH}
+          invert
+          onChange={setRailWidth}
+          onReset={() => setRailWidth(DEFAULT_RAIL_WIDTH)}
+        />
 
         <section className="pane pane--blotter">
           <Blotter
@@ -529,12 +629,28 @@ export function App() {
             onTabChange={setBlotterTab}
             positions={positions}
             orders={orders}
+            positionsError={positionsError}
+            ordersError={ordersError}
             onClosePosition={closePosition}
             onCancelOrder={cancelOrder}
             closingSymbol={closingSymbol}
             cancelingId={cancelingId}
+            symbol={symbol}
+            onWatchSelect={setSymbol}
+            equity={num(account?.equity)}
           />
         </section>
+
+        <Splitter
+          orientation="horizontal"
+          label="Resize blotter"
+          value={blotterHeight}
+          min={MIN_BLOTTER_HEIGHT}
+          max={MAX_BLOTTER_HEIGHT}
+          invert
+          onChange={setBlotterHeight}
+          onReset={() => setBlotterHeight(DEFAULT_BLOTTER_HEIGHT)}
+        />
 
         <aside className="pane pane--ticket rail">
           <div className="rail__tabs">
@@ -542,7 +658,13 @@ export function App() {
               value={railTab}
               onChange={(value) =>
                 setRailTab(
-                  value === 'backtest' ? 'backtest' : value === 'agent' ? 'agent' : 'trade',
+                  value === 'backtest'
+                    ? 'backtest'
+                    : value === 'agent'
+                      ? 'agent'
+                      : value === 'loop'
+                        ? 'loop'
+                        : 'trade',
                 )
               }
               label="Right rail"
@@ -551,6 +673,7 @@ export function App() {
             >
               <SegmentedControlItem value="trade" label="Trade" />
               <SegmentedControlItem value="backtest" label="Backtest" />
+              <SegmentedControlItem value="loop" label="Loop" />
               <SegmentedControlItem value="agent" label="Agent" />
             </SegmentedControl>
           </div>
@@ -569,6 +692,14 @@ export function App() {
             </div>
             <div className={railTab === 'backtest' ? undefined : 'rail__hide'}>
               <BacktestPanel symbol={symbol} />
+            </div>
+            <div className={railTab === 'loop' ? undefined : 'rail__hide'}>
+              <LoopPanel
+                connected={connected}
+                paper={session?.paper === true}
+                active={railTab === 'loop'}
+                onNeedSymbols={() => setBlotterTab('watch')}
+              />
             </div>
             <div
               className={

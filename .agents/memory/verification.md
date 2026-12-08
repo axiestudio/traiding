@@ -6,7 +6,7 @@ What to run before calling a change done. Checks first, then rendering.
 
 ```bash
 cargo check --all-targets     # zero warnings
-cargo test                    # 33 Rust tests, 8 of them agent
+cargo test                    # 36 Rust tests, 8 of them agent
 npm run typecheck             # tsc --noEmit
 npm run build                 # UI + Tauri release bundle
 ```
@@ -37,7 +37,8 @@ agent-browser screenshot /tmp/traiding-1080.png
 
 What to look for: page background painted (not transparent), thin volume strip
 (target 72 px), numbers tabular and aligned, ticket fully visible at 900, no
-clipped copy.
+clipped copy. Drag both dividers and confirm the chart does not collapse; the
+blotter shows day P/L totals, order time/TIF and the open/all filter.
 
 ## Storage
 
@@ -53,7 +54,8 @@ never touches real preferences or history. Use `XDG_CONFIG_HOME=/tmp/traiding-co
 as well so a test connect cannot overwrite the real credential `.env`.
 
 Expect `settings bars account_snapshots position_snapshots orders quotes backtests`
-and version `2`. Change symbol/range/tab, relaunch, and confirm they are restored.
+and version `2`. Change symbol/range/tab and drag a divider, relaunch, and
+confirm they are restored.
 Run a backtest and confirm the row count rises. Delete the `storage` folder to
 reset. A database failure must only warn; live data still renders.
 
@@ -89,6 +91,12 @@ DISPLAY=:99 ffmpeg -y -loglevel error -f x11grab \
 Run from a directory without `.env` to see the connect dialog without touching
 credentials. Do not capture `:0`: the desktop is Wayland and the Tauri window is
 not mapped there (gotcha 9). Xvfb is a private X server, so it is safe.
+
+With the real app-config `.env`, select `PAXG/USD`: the header must say `24/7`,
+the strip `crypto live`, and the chart must load bars (gold trades 24/7). Then
+select GOOGL `5Y` and confirm the price axis spans roughly 82–408, never the
+previous ticker's band (gotcha 28). Drag a divider, quit, relaunch: sizes return
+from `ui_state` in SQLite.
 
 Build **before** launching: packaging patches the release binary, and a running
 copy makes AppImage bundling fail with `Text file busy` (gotcha 13).

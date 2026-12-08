@@ -16,10 +16,19 @@ interface TopBarProps {
   account: Account | null
   clock: Clock | null
   feedLive: boolean
+  /** Crypto trades around the clock; the equity clock does not apply. */
+  isCrypto: boolean
   onDisconnect: () => void
 }
 
-export function TopBar({ session, account, clock, feedLive, onDisconnect }: TopBarProps) {
+export function TopBar({
+  session,
+  account,
+  clock,
+  feedLive,
+  isCrypto,
+  onDisconnect,
+}: TopBarProps) {
   const isOpen = clock?.is_open === true
   const hasClock = clock !== null
 
@@ -36,11 +45,17 @@ export function TopBar({ session, account, clock, feedLive, onDisconnect }: TopB
 
       <div className="topbar__status">
         <StatusDot
-          variant={!hasClock ? 'neutral' : isOpen ? 'success' : 'error'}
+          variant={isCrypto ? 'success' : !hasClock ? 'neutral' : isOpen ? 'success' : 'error'}
           label="market status"
-          isPulsing={isOpen}
+          isPulsing={isCrypto ? false : isOpen}
         />
-        {hasClock ? (isOpen ? 'market open' : 'market closed') : 'market unknown'}
+        {isCrypto
+          ? '24/7'
+          : hasClock
+            ? isOpen
+              ? 'market open'
+              : 'market closed'
+            : 'market unknown'}
       </div>
 
       <div className="topbar__feed">

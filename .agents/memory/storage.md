@@ -27,19 +27,25 @@ Rejected:
 The directory is independent of the install prefix, so `.deb`, AppImage and
 `install.sh --from-source` all share one database.
 
-## Schema v2
+## Schema v5
 
 | Table | Key | Holds |
 | --- | --- | --- |
-| `settings` | `key` | `ui_state` JSON: symbol, range, blotter tab |
+| `settings` | `key` | `ui_state` JSON: symbol, range, blotter tab, pane sizes, `chartEngine`, `railTab` |
 | `bars` | `(symbol, timeframe, ts)` | OHLCV, upserted per fetch |
 | `account_snapshots` | `id` | one row per overview poll: equity, cash, buying power |
 | `position_snapshots` | `id` | one row per open position per poll |
 | `orders` | `id` | latest known order, upserted |
 | `quotes` | `symbol` | latest bid/ask/mid per symbol |
-| `backtests` | `id` | one row per run: symbol, strategy, params JSON, result JSON |
+| `backtests` | `id` | one row per run: symbol, strategy, params JSON (mode, windows, costs, executions), result JSON |
+| `watchlist` | `symbol` | pinned symbols, oldest first |
+| `alerts` | `id` | price threshold per symbol; `triggered_at`/`triggered_price` set once it fires |
+| `loop_decisions` | `id` | one row per loop decision per symbol per tick, with its reason |
 
 Index `backtests_symbol_time` on `(symbol, created_at)` for recent-run queries.
+The history list reads `id, created_at, symbol, strategy, result_json` and pulls
+`mode` plus three metrics out of the JSON, so a stored run never needs a schema
+change to gain a field. `watchlist` caps at twelve rows in the command, not in SQL.
 
 `PRAGMA user_version` is the migration marker. To change the schema, bump
 `SCHEMA_VERSION` and add forward-only DDL; the `CREATE ... IF NOT EXISTS` batch is

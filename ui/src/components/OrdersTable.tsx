@@ -11,14 +11,8 @@ import { Table, type TableColumn } from '@astryxdesign/core/Table'
 import { fmtMoney, fmtQty, num, sentenceCase } from '../api'
 import type { Order } from '../api'
 
-interface OrdersTableProps {
-  orders: Order[]
-  onCancel: (id: string) => void
-  canceling: string | null
-}
-
 /** Statuses that can still be cancelled upstream. */
-const OPEN_STATUSES = new Set([
+export const OPEN_STATUSES: ReadonlySet<string> = new Set([
   'new',
   'accepted',
   'pending_new',
@@ -27,6 +21,13 @@ const OPEN_STATUSES = new Set([
   'held',
   'pending_cancel',
 ])
+
+interface OrdersTableProps {
+  orders: Order[]
+  onCancel: (id: string) => void
+  canceling: string | null
+  emptyLabel?: string
+}
 
 function statusVariant(status: string): BadgeVariant {
   switch (status) {
@@ -50,18 +51,32 @@ function sideVariant(side: string | undefined): BadgeVariant {
   return side?.toLowerCase() === 'sell' ? 'error' : 'success'
 }
 
-export function OrdersTable({ orders, onCancel, canceling }: OrdersTableProps) {
+/** `Nov 19, 14:31` in the machine's time zone. */
+function orderTime(value: string | undefined): string {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  return date.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+}
+
+export function OrdersTable({ orders, onCancel, canceling, emptyLabel }: OrdersTableProps) {
   const columns: TableColumn<Order>[] = [
     {
       key: 'symbol',
       header: 'Symbol',
-      width: { type: 'pixel', value: 96 },
+      width: { type: 'pixel', value: 88 },
       renderCell: (row) => <span className="cell-symbol">{row.symbol}</span>,
     },
     {
       key: 'side',
       header: 'Side',
-      width: { type: 'pixel', value: 76 },
+      width: { type: 'pixel', value: 64 },
       renderCell: (row) => (
         <Badge
           variant={sideVariant(row.side)}
@@ -72,7 +87,7 @@ export function OrdersTable({ orders, onCancel, canceling }: OrdersTableProps) {
     {
       key: 'type',
       header: 'Type',
-      width: { type: 'pixel', value: 96 },
+      width: { type: 'pixel', value: 82 },
       renderCell: (row) => {
         const raw = row.order_type ?? row.type ?? ''
         return <span className="cell-num">{raw ? sentenceCase(raw) : '—'}</span>
@@ -82,21 +97,21 @@ export function OrdersTable({ orders, onCancel, canceling }: OrdersTableProps) {
       key: 'qty',
       header: 'Qty',
       align: 'end',
-      width: { type: 'pixel', value: 80 },
+      width: { type: 'pixel', value: 62 },
       renderCell: (row) => <span className="cell-num">{fmtQty(row.qty)}</span>,
     },
     {
       key: 'filled',
       header: 'Filled',
       align: 'end',
-      width: { type: 'pixel', value: 80 },
+      width: { type: 'pixel', value: 62 },
       renderCell: (row) => <span className="cell-num">{fmtQty(row.filled_qty)}</span>,
     },
     {
       key: 'avg',
       header: 'Avg price',
       align: 'end',
-      width: { type: 'pixel', value: 104 },
+      width: { type: 'pixel', value: 92 },
       renderCell: (row) => {
         const filled = num(row.filled_avg_price)
         return (
@@ -107,9 +122,25 @@ export function OrdersTable({ orders, onCancel, canceling }: OrdersTableProps) {
       },
     },
     {
+      key: 'tif',
+      header: 'TIF',
+      width: { type: 'pixel', value: 52 },
+      renderCell: (row) => (
+        <span className="cell-num">{row.time_in_force?.toUpperCase() ?? '—'}</span>
+      ),
+    },
+    {
+      key: 'time',
+      header: 'Time',
+      width: { type: 'pixel', value: 90 },
+      renderCell: (row) => (
+        <span className="cell-num cell-sub">{orderTime(row.submitted_at ?? row.created_at)}</span>
+      ),
+    },
+    {
       key: 'status',
       header: 'Status',
-      width: { type: 'pixel', value: 112 },
+      width: { type: 'pixel', value: 94 },
       renderCell: (row) => {
         const status = row.status ?? 'unknown'
         return <Badge variant={statusVariant(status)} label={sentenceCase(status)} />
@@ -119,7 +150,7 @@ export function OrdersTable({ orders, onCancel, canceling }: OrdersTableProps) {
       key: 'actions',
       header: '',
       align: 'end',
-      width: { type: 'pixel', value: 84 },
+      width: { type: 'pixel', value: 76 },
       renderCell: (row) => {
         if (!row.status || !OPEN_STATUSES.has(row.status)) return null
         return (
@@ -137,7 +168,7 @@ export function OrdersTable({ orders, onCancel, canceling }: OrdersTableProps) {
   ]
 
   if (orders.length === 0) {
-    return <div className="blotter__empty">No orders</div>
+    return <div className="blotter__empty">{emptyLabel ?? 'No orders'}</div>
   }
 
   return (

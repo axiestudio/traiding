@@ -74,10 +74,12 @@ Note the argument **wrapper**: a struct parameter named `req` is passed as
 ## Credentials
 
 - Validated against `/v2/account` **before** being stored.
-- Held in `AppState` behind an `RwLock`, in memory only. **Never write them to
-  disk**, never log them, never `Debug`-print a `Session`.
+- Held in `AppState` behind an `RwLock`, never logged and never
+  `Debug`-printed. A successful connect writes the pair to the app-config
+  `.env` at 0600 through `config.rs`; that file is the only on-disk copy.
 - Only `masked_key()` (`PKTE…3456`) is ever returned to the webview.
-- `disconnect` drops the session; the UI must not need the raw key for anything.
+- `disconnect` drops the session but leaves the `.env`; deleting that file is
+  how the user forgets the keys. The UI must not need the raw key for anything.
 - The SQLite database stores preferences and market data, **never** a key,
   secret, header or session. `Storage` has no session API for this reason.
 

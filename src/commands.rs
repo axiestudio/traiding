@@ -21,6 +21,7 @@ use apca::data::v2::bars::{self, Adjustment, TimeFrame};
 use apca::data::v2::last_quotes;
 use apca::data::v2::Feed;
 
+use crate::crypto;
 use crate::error::{bad_request, from_request_error, AppError};
 use crate::state::{AssetRow, AppState, Session};
 use crate::storage::{StorageStats, UiState};
@@ -208,14 +209,94 @@ pub async fn list_positions(state: State<'_, Arc<AppState>>) -> Ipc<Value> {
 
 #[tauri::command]
 pub async fn close_position(state: State<'_, Arc<AppState>>, symbol: String) -> Ipc<Value> {
+    close_symbol(&state, &symbol).await.map_err(Into::into)
+}
+
+// ---------------------------------------------------------------------------
+// Shared order helpers
+//
+// The ticket commands and the loop engine must produce identical orders. These
+// two helpers are the single place that decides how a market notional order and
+// a close are expressed for each asset class, so a loop trade cannot drift from
+// a click.
+// ---------------------------------------------------------------------------
+
+/// Place a market order by notional, equity or crypto.
+pub(crate) async fn place_market_notional(
+    state: &AppState,
+    symbol: &str,
+    side: &str,
+    notional: f64,
+) -> Result<Value, AppError> {
+    if !notional.is_finite() || notional <= 0.0 {
+        return Err(bad_request("notional must be greater than zero"));
+    }
     let session = state.session()?;
-    let symbol = parse_symbol(&symbol)?;
-    let order = session
+    let symbol = normalize_market_symbol(symbol)?;
+
+    let created = if crypto::is_crypto(&symbol) {
+        crypto::create_order(
+            &session,
+            &symbol,
+            side,
+            "market",
+            "gtc",
+            None,
+            Some(notional),
+            None,
+            None,
+        )
+        .await?
+    } else {
+        let side = match side.to_ascii_lowercase().as_str() {
+            "buy" => order::Side::Buy,
+            "sell" => order::Side::Sell,
+            other => return Err(bad_request(format!("unknown side `{other}`"))),
+        };
+        let create = order::CreateReqInit {
+            type_: order::Type::Market,
+            time_in_force: order::TimeInForce::Day,
+            ..Default::default()
+        }
+        .init(
+            symbol.clone(),
+            side,
+            order::Amount::Notional {
+                notional: num_from_f64(notional)?,
+            },
+        );
+        let created = session
+            .client
+            .issue::<order::Create>(&create)
+            .await
+            .map_err(from_request_error)?;
+        serde_json::to_value(created).unwrap_or(Value::Null)
+    };
+
+    if let Some(storage) = state.storage()
+        && let Err(err) = storage.save_order(&created)
+    {
+        tracing::warn!(%err, "order not stored locally");
+    }
+
+    Ok(created)
+}
+
+/// Close a held symbol, equity or crypto.
+pub(crate) async fn close_symbol(state: &AppState, symbol: &str) -> Result<Value, AppError> {
+    let session = state.session()?;
+    let symbol = normalize_market_symbol(symbol)?;
+
+    if crypto::is_crypto(&symbol) {
+        return crypto::close_position(&session, &symbol).await;
+    }
+
+    let closed = session
         .client
-        .issue::<position::Delete>(&symbol)
+        .issue::<position::Delete>(&parse_symbol(&symbol)?)
         .await
         .map_err(from_request_error)?;
-    Ok(serde_json::to_value(order).unwrap_or(Value::Null))
+    Ok(serde_json::to_value(closed).unwrap_or(Value::Null))
 }
 
 // ---------------------------------------------------------------------------
@@ -267,10 +348,19 @@ pub struct CreateOrderReq {
     pub limit_price: Option<f64>,
     #[serde(default)]
     pub stop_price: Option<f64>,
+    /// Trail percent for a trailing-stop order (1–100).
+    #[serde(default)]
+    pub trail_percent: Option<f64>,
     #[serde(default = "default_tif")]
     pub time_in_force: String,
     #[serde(default)]
     pub extended_hours: bool,
+    /// Take-profit leg of a bracket order (a limit exit). Both legs must be set.
+    #[serde(default)]
+    pub take_profit: Option<f64>,
+    /// Stop-loss leg of a bracket order (a stop exit).
+    #[serde(default)]
+    pub stop_loss: Option<f64>,
 }
 
 fn default_order_type() -> String {
@@ -285,12 +375,39 @@ fn default_tif() -> String {
 pub async fn create_order(state: State<'_, Arc<AppState>>, req: CreateOrderReq) -> Ipc<Value> {
     let session = state.session()?;
 
-    let symbol = normalize_symbol(&req.symbol)?;
+    let symbol = normalize_market_symbol(&req.symbol)?;
 
+    if crypto::is_crypto(&symbol) {
+        return create_crypto_order(state, &session, symbol, req).await;
+    }
+
+    let create = build_equity_order(symbol, &req)?;
+
+    let created = session
+        .client
+        .issue::<order::Create>(&create)
+        .await
+        .map_err(from_request_error)?;
+    let created = serde_json::to_value(created).unwrap_or(Value::Null);
+
+    // Best-effort local copy so the order shows in history immediately, even
+    // before the next dashboard poll.
+    if let Some(storage) = state.storage()
+        && let Err(err) = storage.save_order(&created)
+    {
+        tracing::warn!(%err, "order not stored locally");
+    }
+
+    Ok(created)
+}
+
+/// Turn one ticket request into an `apca` create request. Pure so the bracket
+/// mapping can be tested without a live session.
+fn build_equity_order(symbol: String, req: &CreateOrderReq) -> Result<order::CreateReq, AppError> {
     let side = match req.side.to_ascii_lowercase().as_str() {
         "buy" => order::Side::Buy,
         "sell" => order::Side::Sell,
-        other => return Err(bad_request(format!("unknown side `{other}`")).into()),
+        other => return Err(bad_request(format!("unknown side `{other}`"))),
     };
 
     let type_ = match req.r#type.to_ascii_lowercase().as_str() {
@@ -298,7 +415,8 @@ pub async fn create_order(state: State<'_, Arc<AppState>>, req: CreateOrderReq) 
         "limit" => order::Type::Limit,
         "stop" => order::Type::Stop,
         "stop_limit" => order::Type::StopLimit,
-        other => return Err(bad_request(format!("unsupported order type `{other}`")).into()),
+        "trailing_stop" | "trailing" => order::Type::TrailingStop,
+        other => return Err(bad_request(format!("unsupported order type `{other}`"))),
     };
 
     let time_in_force = match req.time_in_force.to_ascii_lowercase().as_str() {
@@ -306,20 +424,37 @@ pub async fn create_order(state: State<'_, Arc<AppState>>, req: CreateOrderReq) 
         "gtc" => order::TimeInForce::UntilCanceled,
         "ioc" => order::TimeInForce::ImmediateOrCancel,
         "fok" => order::TimeInForce::FillOrKill,
-        other => {
-            return Err(bad_request(format!("unsupported time in force `{other}`")).into());
-        }
+        other => return Err(bad_request(format!("unsupported time in force `{other}`"))),
     };
+
+    // A bracket needs both exit legs; one leg alone is a typo, not a request.
+    let bracket = match (req.take_profit, req.stop_loss) {
+        (None, None) => None,
+        (Some(take), Some(stop)) => Some((take, stop)),
+        _ => return Err(bad_request("a bracket needs both a take profit and a stop loss")),
+    };
+
+    if bracket.is_some() {
+        if req.notional.is_some() {
+            return Err(bad_request("a bracket needs a quantity, not a notional"));
+        }
+        if req.extended_hours {
+            return Err(bad_request("brackets trade in market hours only"));
+        }
+        if !matches!(type_, order::Type::Market | order::Type::Limit) {
+            return Err(bad_request("a bracket entry must be market or limit"));
+        }
+    }
 
     // Alpaca requires exactly one of qty / notional.
     let amount = match (req.qty, req.notional) {
         (Some(_), Some(_)) => {
-            return Err(bad_request("provide either a quantity or a notional, not both").into());
+            return Err(bad_request("provide either a quantity or a notional, not both"));
         }
-        (None, None) => return Err(bad_request("a quantity or a notional is required").into()),
+        (None, None) => return Err(bad_request("a quantity or a notional is required")),
         (Some(qty), None) => {
             if qty <= 0.0 {
-                return Err(bad_request("quantity must be greater than zero").into());
+                return Err(bad_request("quantity must be greater than zero"));
             }
             order::Amount::Quantity {
                 quantity: num_from_f64(qty)?,
@@ -327,7 +462,7 @@ pub async fn create_order(state: State<'_, Arc<AppState>>, req: CreateOrderReq) 
         }
         (None, Some(notional)) => {
             if notional <= 0.0 {
-                return Err(bad_request("notional must be greater than zero").into());
+                return Err(bad_request("notional must be greater than zero"));
             }
             order::Amount::Notional {
                 notional: num_from_f64(notional)?,
@@ -345,31 +480,144 @@ pub async fn create_order(state: State<'_, Arc<AppState>>, req: CreateOrderReq) 
     };
 
     if matches!(type_, order::Type::Limit | order::Type::StopLimit) && limit_price.is_none() {
-        return Err(bad_request("a limit order needs a limit price").into());
+        return Err(bad_request("a limit order needs a limit price"));
     }
     if matches!(type_, order::Type::Stop | order::Type::StopLimit) && stop_price.is_none() {
-        return Err(bad_request("a stop order needs a stop price").into());
+        return Err(bad_request("a stop order needs a stop price"));
     }
 
-    let create = order::CreateReqInit {
+    // A trailing stop carries its distance as a percent, not a price.
+    let trail_percent = if matches!(type_, order::Type::TrailingStop) {
+        if req.limit_price.is_some() || req.stop_price.is_some() {
+            return Err(bad_request("a trailing stop sets no limit or stop price"));
+        }
+        match req.trail_percent {
+            Some(percent) if percent.is_finite() && (0.0..=100.0).contains(&percent) && percent > 0.0 => {
+                Some(num_from_f64(percent)?)
+            }
+            _ => {
+                return Err(bad_request(
+                    "a trailing stop needs a trail percent between 0 and 100",
+                ));
+            }
+        }
+    } else {
+        None
+    };
+
+    let (class, take_profit, stop_loss) = match bracket {
+        None => (order::Class::Simple, None, None),
+        Some((take, stop)) => {
+            if !take.is_finite() || take <= 0.0 || !stop.is_finite() || stop <= 0.0 {
+                return Err(bad_request("bracket prices must be greater than zero"));
+            }
+            // A buy takes profit above and stops below; a sell is the mirror.
+            // Catch the swapped case before Alpaca answers with a 422.
+            let buy = matches!(side, order::Side::Buy);
+            if buy && take <= stop {
+                return Err(bad_request("take profit must be above the stop loss"));
+            }
+            if !buy && take >= stop {
+                return Err(bad_request("take profit must be below the stop loss"));
+            }
+            (
+                order::Class::Bracket,
+                Some(order::TakeProfit::Limit(num_from_f64(take)?)),
+                Some(order::StopLoss::Stop(num_from_f64(stop)?)),
+            )
+        }
+    };
+
+    Ok(order::CreateReqInit {
+        class,
         type_,
         time_in_force,
         limit_price,
         stop_price,
+        trail_percent,
+        take_profit,
+        stop_loss,
         extended_hours: req.extended_hours,
         ..Default::default()
     }
-    .init(symbol, side, amount);
+    .init(symbol, side, amount))
+}
 
-    let created = session
-        .client
-        .issue::<order::Create>(&create)
-        .await
-        .map_err(from_request_error)?;
-    let created = serde_json::to_value(created).unwrap_or(Value::Null);
+/// Crypto orders go straight to the v1beta3 order endpoint. Alpaca only
+/// accepts GTC and IOC for crypto, and amount/price fields are validated here
+/// before the raw request so the message matches the rest of the ticket.
+async fn create_crypto_order(
+    state: State<'_, Arc<AppState>>,
+    session: &Session,
+    symbol: String,
+    req: CreateOrderReq,
+) -> Ipc<Value> {
+    if req.take_profit.is_some() || req.stop_loss.is_some() {
+        return Err(bad_request("brackets are not available for crypto").into());
+    }
 
-    // Best-effort local copy so the order shows in history immediately, even
-    // before the next dashboard poll.
+    let side = match req.side.to_ascii_lowercase().as_str() {
+        "buy" => "buy",
+        "sell" => "sell",
+        other => return Err(bad_request(format!("unknown side `{other}`")).into()),
+    };
+
+    let type_ = match req.r#type.to_ascii_lowercase().as_str() {
+        "market" => "market",
+        "limit" => "limit",
+        "stop" => "stop",
+        "stop_limit" => "stop_limit",
+        other => return Err(bad_request(format!("unsupported order type `{other}`")).into()),
+    };
+
+    let time_in_force = match req.time_in_force.to_ascii_lowercase().as_str() {
+        "gtc" => "gtc",
+        "ioc" => "ioc",
+        "day" | "fok" => {
+            return Err(bad_request("crypto orders use GTC or IOC").into());
+        }
+        other => {
+            return Err(bad_request(format!("unsupported time in force `{other}`")).into());
+        }
+    };
+
+    let (qty, notional) = match (req.qty, req.notional) {
+        (Some(_), Some(_)) => {
+            return Err(bad_request("provide either a quantity or a notional, not both").into());
+        }
+        (None, None) => return Err(bad_request("a quantity or a notional is required").into()),
+        (Some(qty), None) if qty.is_finite() && qty > 0.0 => (Some(qty), None),
+        (None, Some(notional)) if notional.is_finite() && notional > 0.0 => (None, Some(notional)),
+        (Some(_), None) => return Err(bad_request("quantity must be greater than zero").into()),
+        (None, Some(_)) => return Err(bad_request("notional must be greater than zero").into()),
+    };
+
+    for price in [req.limit_price, req.stop_price].into_iter().flatten() {
+        if !price.is_finite() || price <= 0.0 {
+            return Err(bad_request("prices must be greater than zero").into());
+        }
+    }
+
+    if matches!(type_, "limit" | "stop_limit") && req.limit_price.is_none() {
+        return Err(bad_request("a limit order needs a limit price").into());
+    }
+    if matches!(type_, "stop" | "stop_limit") && req.stop_price.is_none() {
+        return Err(bad_request("a stop order needs a stop price").into());
+    }
+
+    let created = crypto::create_order(
+        session,
+        &symbol,
+        side,
+        type_,
+        time_in_force,
+        qty,
+        notional,
+        req.limit_price,
+        req.stop_price,
+    )
+    .await?;
+
     if let Some(storage) = state.storage()
         && let Err(err) = storage.save_order(&created)
     {
@@ -510,7 +758,7 @@ pub async fn get_bars(
     limit: Option<usize>,
 ) -> Ipc<BarSeries> {
     let session = state.session()?;
-    let symbol = symbol.to_ascii_uppercase();
+    let symbol = normalize_market_symbol(&symbol)?;
 
     let (timeframe, timeframe_key) = match timeframe.as_deref().unwrap_or("1Day") {
         "1Min" | "1min" => (TimeFrame::OneMinute, "1Min"),
@@ -523,16 +771,21 @@ pub async fn get_bars(
     let end = Utc::now();
     let start = end - Duration::days(days);
 
-    let req = bars::ListReqInit {
-        limit: Some(limit.unwrap_or(10_000).clamp(1, 10_000)),
-        adjustment: Some(Adjustment::All),
-        // IEX works on every plan; SIP is rejected on free accounts for recent data.
-        feed: Some(Feed::IEX),
-        ..Default::default()
-    }
-    .init(&symbol, start, end, timeframe);
+    let (symbol, rows, next_page_token) = if crypto::is_crypto(&symbol) {
+        let rows = crypto::bars(&session, &symbol, timeframe_key, start, end).await?;
+        (symbol, rows, None)
+    } else {
+        let req = bars::ListReqInit {
+            limit: Some(limit.unwrap_or(10_000).clamp(1, 10_000)),
+            adjustment: Some(Adjustment::All),
+            // IEX works on every plan; SIP is rejected on free accounts for recent data.
+            feed: Some(Feed::IEX),
+            ..Default::default()
+        }
+        .init(&symbol, start, end, timeframe);
 
-    let (symbol, rows, next_page_token) = fetch_bars_pages(&session.client, req, 20).await?;
+        fetch_bars_pages(&session.client, req, 20).await?
+    };
 
     if let Some(storage) = state.storage()
         && let Err(err) = storage.save_bars(&symbol, timeframe_key, &rows)
@@ -585,6 +838,10 @@ pub(crate) async fn daily_bars(
     let end = Utc::now();
     let start = end - Duration::days(days.clamp(1, 3650));
 
+    if crypto::is_crypto(symbol) {
+        return crypto::bars(session, symbol, "1Day", start, end).await;
+    }
+
     let req = bars::ListReqInit {
         limit: Some(10_000),
         adjustment: Some(Adjustment::All),
@@ -592,7 +849,6 @@ pub(crate) async fn daily_bars(
         ..Default::default()
     }
     .init(symbol, start, end, TimeFrame::OneDay);
-
 
     let (_, rows, _) = fetch_bars_pages(&session.client, req, 20).await?;
     Ok(rows)
@@ -618,12 +874,55 @@ pub struct Quote {
     pub bid_size: u64,
     pub ask_size: u64,
     pub mid: f64,
+    /// Bid-ask spread in basis points of the mid; `0` when one side is missing.
+    #[serde(default)]
+    pub spread_bps: f64,
+}
+
+impl Quote {
+    /// The spread as bps of the mid, so a wide market reads the same at $2 and $2,000.
+    pub fn spread_bps(bid: f64, ask: f64, mid: f64) -> f64 {
+        if bid > 0.0 && ask > 0.0 && ask >= bid && mid > 0.0 {
+            (ask - bid) / mid * 10_000.0
+        } else {
+            0.0
+        }
+    }
 }
 
 /// Point the websocket feed at the symbol currently shown in the chart.
 ///
 /// Called on connect and on every symbol change. Without a session this is a
 /// harmless no-op so the UI can fire it while the connect dialog is open.
+/// Latest technical read for one symbol: RSI, MACD, ATR, Bollinger.
+///
+/// Uses the same 60 s bar cache as the backtest pane, so opening the strip does
+/// not spend a second request on data the chart already fetched.
+#[tauri::command]
+pub async fn get_technicals(
+    state: State<'_, Arc<AppState>>,
+    symbol: String,
+    days: Option<i64>,
+) -> Ipc<crate::indicators::Technicals> {
+    let symbol = normalize_market_symbol(&symbol)?;
+    let days = days.unwrap_or(220).clamp(60, 3650);
+
+    let bars = match state.cached_bars(&symbol, days) {
+        Some(bars) => bars,
+        None => {
+            let session = state.session()?;
+            let bars = daily_bars(&session, &symbol, days).await?;
+            state.store_bars(&symbol, days, &bars);
+            bars
+        }
+    };
+
+    Ok(crate::indicators::technicals(
+        &bars,
+        crate::indicators::IndicatorConfig::default(),
+    ))
+}
+
 #[tauri::command]
 pub fn feed_status() -> crate::stream::FeedStatus {
     crate::stream::feed_state()
@@ -638,7 +937,7 @@ pub async fn set_stream_symbol(
     if state.session().is_err() {
         return Ok(());
     }
-    let symbol = normalize_symbol(&symbol)?;
+    let symbol = normalize_market_symbol(&symbol)?;
     state.start_market_stream(app, symbol);
     Ok(())
 }
@@ -646,52 +945,59 @@ pub async fn set_stream_symbol(
 #[tauri::command]
 pub async fn get_quote(state: State<'_, Arc<AppState>>, symbol: String) -> Ipc<Quote> {
     let session = state.session()?;
-    let symbol = symbol.to_ascii_uppercase();
+    let symbol = normalize_market_symbol(&symbol)?;
 
-    // IEX is real-time on every plan; SIP is 15 minutes delayed on Basic.
-    let req = last_quotes::GetReqInit {
-        feed: Some(Feed::IEX),
-        ..Default::default()
-    }
-    .init([symbol.clone()]);
-    let quotes = session
-        .client
-        .issue::<last_quotes::Get>(&req)
-        .await
-        .map_err(from_request_error)?;
-
-    match quotes.into_iter().next() {
-        Some((symbol, quote)) => {
-            let bid = decimal_to_f64(&quote.bid_price);
-            let ask = decimal_to_f64(&quote.ask_price);
-            // IEX can return a one-sided quote after hours; a zero ask must not
-            // drag the mid down to half the bid.
-            let mid = match (bid > 0.0, ask > 0.0) {
-                (true, true) => (bid + ask) / 2.0,
-                (true, false) => bid,
-                (false, true) => ask,
-                (false, false) => 0.0,
-            };
-            let quote = Quote {
-                symbol,
-                time: quote.time.to_rfc3339(),
-                bid,
-                ask,
-                bid_size: quote.bid_size,
-                ask_size: quote.ask_size,
-                mid,
-            };
-
-            if let Some(storage) = state.storage()
-                && let Err(err) = storage.save_quote(&quote)
-            {
-                tracing::warn!(%err, "quote not stored locally");
-            }
-
-            Ok(quote)
+    let quote = if crypto::is_crypto(&symbol) {
+        crypto::quote(&session, &symbol).await?
+    } else {
+        // IEX is real-time on every plan; SIP is 15 minutes delayed on Basic.
+        let req = last_quotes::GetReqInit {
+            feed: Some(Feed::IEX),
+            ..Default::default()
         }
-        None => Err(AppError::Upstream(format!("no quote returned for {symbol}")).into()),
+        .init([symbol.clone()]);
+        let quotes = session
+            .client
+            .issue::<last_quotes::Get>(&req)
+            .await
+            .map_err(from_request_error)?;
+
+        match quotes.into_iter().next() {
+            Some((symbol, quote)) => {
+                let bid = decimal_to_f64(&quote.bid_price);
+                let ask = decimal_to_f64(&quote.ask_price);
+                // IEX can return a one-sided quote after hours; a zero ask must
+                // not drag the mid down to half the bid.
+                let mid = match (bid > 0.0, ask > 0.0) {
+                    (true, true) => (bid + ask) / 2.0,
+                    (true, false) => bid,
+                    (false, true) => ask,
+                    (false, false) => 0.0,
+                };
+                Quote {
+                    symbol,
+                    time: quote.time.to_rfc3339(),
+                    bid,
+                    ask,
+                    bid_size: quote.bid_size,
+                    ask_size: quote.ask_size,
+                    mid,
+                    spread_bps: Quote::spread_bps(bid, ask, mid),
+                }
+            }
+            None => {
+                return Err(AppError::Upstream(format!("no quote returned for {symbol}")).into());
+            }
+        }
+    };
+
+    if let Some(storage) = state.storage()
+        && let Err(err) = storage.save_quote(&quote)
+    {
+        tracing::warn!(%err, "quote not stored locally");
     }
+
+    Ok(quote)
 }
 
 // ---------------------------------------------------------------------------
@@ -863,6 +1169,37 @@ pub(crate) fn normalize_symbol(raw: &str) -> Result<String, AppError> {
         .map(|symbol| symbol.to_string())
 }
 
+/// How many symbols the watch strip may hold. Twelve rows is more than fits
+/// beside the blotter at 1080×720 without scrolling.
+pub const MAX_WATCHLIST: usize = 12;
+
+/// Accept either an equity ticker or a crypto pair such as `PAXG/USD`.
+///
+/// Crypto never reaches the SDK's `asset::Symbol`, which only takes alphabetic
+/// tickers, so the pair is validated here and kept as written.
+pub(crate) fn normalize_market_symbol(raw: &str) -> Result<String, AppError> {
+    let trimmed = raw.trim().to_ascii_uppercase();
+    if trimmed.is_empty() {
+        return Err(bad_request("a symbol is required"));
+    }
+
+    if let Some((base, quote)) = trimmed.split_once('/') {
+        let valid = !base.is_empty()
+            && !quote.is_empty()
+            && !quote.contains('/')
+            && base.chars().all(|character| character.is_ascii_alphanumeric())
+            && quote
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric());
+        if !valid {
+            return Err(bad_request(format!("`{raw}` is not a valid crypto pair")));
+        }
+        return Ok(trimmed);
+    }
+
+    normalize_symbol(&trimmed)
+}
+
 fn parse_symbol(raw: &str) -> Result<asset::Symbol, AppError> {
     normalize_symbol(raw).map(asset::Symbol::Sym)
 }
@@ -932,6 +1269,15 @@ mod tests {
     }
 
     #[test]
+    fn normalize_market_symbol_accepts_equities_and_crypto_pairs() {
+        assert_eq!(normalize_market_symbol(" aapl ").unwrap(), "AAPL");
+        assert_eq!(normalize_market_symbol("paxg/usd").unwrap(), "PAXG/USD");
+        assert!(normalize_market_symbol("PAXG/").is_err());
+        assert!(normalize_market_symbol("/USD").is_err());
+        assert!(normalize_market_symbol("PAXG/USD/EUR").is_err());
+    }
+
+    #[test]
     fn create_order_req_defaults_type_and_tif_when_omitted() {
         let req: CreateOrderReq =
             serde_json::from_str(r#"{"symbol":"AAPL","side":"sell","qty":1}"#).unwrap();
@@ -939,5 +1285,94 @@ mod tests {
         assert_eq!(req.r#type, "market");
         assert_eq!(req.time_in_force, "day");
         assert!(!req.extended_hours);
+    }
+
+    fn order_from(json: &str) -> CreateOrderReq {
+        serde_json::from_str(json).expect("request payload must deserialize")
+    }
+
+    #[test]
+    fn a_plain_order_is_class_simple() {
+        let req = order_from(
+            r#"{"symbol":"AAPL","side":"buy","type":"market","qty":2}"#,
+        );
+        let create = build_equity_order("AAPL".to_string(), &req).unwrap();
+
+        assert_eq!(create.class, order::Class::Simple);
+        assert!(create.take_profit.is_none());
+        assert!(create.stop_loss.is_none());
+    }
+
+    #[test]
+    fn a_bracket_order_sets_both_exit_legs() {
+        let req = order_from(
+            r#"{"symbol":"AAPL","side":"buy","type":"market","qty":2,
+                "takeProfit":120,"stopLoss":95}"#,
+        );
+        let create = build_equity_order("AAPL".to_string(), &req).unwrap();
+
+        assert_eq!(create.class, order::Class::Bracket);
+        assert!(matches!(create.take_profit, Some(order::TakeProfit::Limit(_))));
+        assert!(matches!(create.stop_loss, Some(order::StopLoss::Stop(_))));
+    }
+
+    #[test]
+    fn a_bracket_rejects_a_swapped_buy() {
+        // Take profit below the stop for a buy is a typo Alpaca would 422 on.
+        let req = order_from(
+            r#"{"symbol":"AAPL","side":"buy","type":"market","qty":2,
+                "takeProfit":90,"stopLoss":110}"#,
+        );
+        assert!(build_equity_order("AAPL".to_string(), &req).is_err());
+    }
+
+    #[test]
+    fn a_bracket_needs_a_quantity_and_both_legs() {
+        let notional = order_from(
+            r#"{"symbol":"AAPL","side":"buy","type":"market","notional":100,
+                "takeProfit":120,"stopLoss":95}"#,
+        );
+        assert!(build_equity_order("AAPL".to_string(), &notional).is_err());
+
+        let one_leg = order_from(
+            r#"{"symbol":"AAPL","side":"buy","type":"market","qty":2,
+                "takeProfit":120}"#,
+        );
+        assert!(build_equity_order("AAPL".to_string(), &one_leg).is_err());
+    }
+
+    #[test]
+    fn a_trailing_stop_carries_a_trail_percent() {
+        let req = order_from(
+            r#"{"symbol":"AAPL","side":"sell","type":"trailing_stop","qty":2,
+                "trailPercent":3.5}"#,
+        );
+        let create = build_equity_order("AAPL".to_string(), &req).unwrap();
+        assert_eq!(create.type_, order::Type::TrailingStop);
+        assert!(create.trail_percent.is_some());
+        assert!(create.limit_price.is_none());
+    }
+
+    #[test]
+    fn a_trailing_stop_needs_a_valid_percent() {
+        let missing = order_from(
+            r#"{"symbol":"AAPL","side":"sell","type":"trailing_stop","qty":2}"#,
+        );
+        assert!(build_equity_order("AAPL".to_string(), &missing).is_err());
+
+        let too_big = order_from(
+            r#"{"symbol":"AAPL","side":"sell","type":"trailing_stop","qty":2,
+                "trailPercent":150}"#,
+        );
+        assert!(build_equity_order("AAPL".to_string(), &too_big).is_err());
+    }
+
+    #[test]
+    fn the_spread_is_measured_in_bps_of_the_mid() {
+        assert!((Quote::spread_bps(99.0, 101.0, 100.0) - 200.0).abs() < 1e-6);
+        assert_eq!(Quote::spread_bps(0.0, 101.0, 101.0), 0.0);
+        assert_eq!(Quote::spread_bps(99.0, 0.0, 99.0), 0.0);
+        // A crossed quote (ask below bid) reads as zero, not a negative spread.
+        assert_eq!(Quote::spread_bps(101.0, 99.0, 100.0), 0.0);
     }
 }

@@ -20,7 +20,7 @@ use serde_json::Value;
 use crate::commands::{Bar, Quote};
 use crate::error::AppError;
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 5;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS settings (
@@ -104,6 +104,38 @@ CREATE TABLE IF NOT EXISTS backtests (
 
 CREATE INDEX IF NOT EXISTS backtests_symbol_time
     ON backtests (symbol, created_at);
+
+CREATE TABLE IF NOT EXISTS watchlist (
+    symbol   TEXT PRIMARY KEY,
+    added_at TEXT NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS loop_decisions (
+    id       INTEGER PRIMARY KEY,
+    at       TEXT NOT NULL,
+    symbol   TEXT NOT NULL,
+    action   TEXT NOT NULL,
+    reason   TEXT NOT NULL,
+    price    REAL,
+    qty      REAL,
+    notional REAL,
+    order_id TEXT,
+    dry_run  INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS loop_decisions_time ON loop_decisions (at);
+
+CREATE TABLE IF NOT EXISTS alerts (
+    id              INTEGER PRIMARY KEY,
+    symbol          TEXT NOT NULL,
+    direction       TEXT NOT NULL,
+    price           REAL NOT NULL,
+    created_at      TEXT NOT NULL,
+    triggered_at    TEXT,
+    triggered_price REAL
+);
+
+CREATE INDEX IF NOT EXISTS alerts_pending ON alerts (triggered_at, symbol);
 "#;
 
 /// Persisted shell preferences. Credentials and session data are never here.
@@ -113,6 +145,17 @@ pub struct UiState {
     pub symbol: String,
     pub range: String,
     pub blotter_tab: String,
+    /// Pane sizes in CSS pixels. Saved so a dragged layout survives a launch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rail_width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blotter_height: Option<f64>,
+    /// Which chart surface the pane shows: `lwc` (bundled) or `tv` (widget).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart_engine: Option<String>,
+    /// Which right-rail pane was open, so a relaunch does not jump to Trade.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rail_tab: Option<String>,
 }
 
 impl Default for UiState {
@@ -121,6 +164,10 @@ impl Default for UiState {
             symbol: "AAPL".to_string(),
             range: "6M".to_string(),
             blotter_tab: "positions".to_string(),
+            rail_width: None,
+            blotter_height: None,
+            chart_engine: None,
+            rail_tab: None,
         }
     }
 }
@@ -129,7 +176,7 @@ impl UiState {
     /// Values come back from disk, so treat them as untrusted input.
     pub fn sanitized(mut self) -> Self {
         let symbol = self.symbol.trim().to_ascii_uppercase();
-        let valid_symbol = (1..=10).contains(&symbol.len())
+        let valid_equity = (1..=10).contains(&symbol.len())
             && symbol
                 .chars()
                 .next()
@@ -137,7 +184,18 @@ impl UiState {
             && symbol
                 .chars()
                 .all(|character| character.is_ascii_alphanumeric() || character == '.');
-        self.symbol = if valid_symbol {
+        // Crypto pairs use a slash (`PAXG/USD`) and never the equity rules.
+        let valid_crypto = (3..=21).contains(&symbol.len())
+            && symbol.split_once('/').is_some_and(|(base, quote)| {
+                !base.is_empty()
+                    && !quote.is_empty()
+                    && !quote.contains('/')
+                    && base.chars().all(|character| character.is_ascii_alphanumeric())
+                    && quote
+                        .chars()
+                        .all(|character| character.is_ascii_alphanumeric())
+            });
+        self.symbol = if valid_equity || valid_crypto {
             symbol
         } else {
             "AAPL".to_string()
@@ -151,8 +209,42 @@ impl UiState {
             self.blotter_tab = "positions".to_string();
         }
 
+        self.chart_engine = Some(match self.chart_engine.as_deref() {
+            Some("tv") => "tv".to_string(),
+            _ => "lwc".to_string(),
+        });
+
+        if let Some(tab) = self.rail_tab.as_deref()
+            && !matches!(tab, "trade" | "backtest" | "loop" | "agent")
+        {
+            self.rail_tab = None;
+        }
+
+        self.rail_width = self
+            .rail_width
+            .filter(|value| value.is_finite())
+            .map(|value| value.clamp(280.0, 560.0));
+        self.blotter_height = self
+            .blotter_height
+            .filter(|value| value.is_finite())
+            .map(|value| value.clamp(140.0, 520.0));
+
         self
     }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Alert {
+    pub id: i64,
+    pub symbol: String,
+    /// `above` or `below`: the side the price must reach to fire.
+    pub direction: String,
+    pub price: f64,
+    pub created_at: String,
+    /// Set once the alert has fired; `None` while it is still watching.
+    pub triggered_at: Option<String>,
+    pub triggered_price: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -409,6 +501,239 @@ impl Storage {
         Ok(())
     }
 
+    /// The pane's history list: one light row per run, newest first.
+    pub fn list_backtests(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<crate::backtest::BacktestSummary>, AppError> {
+        let conn = self.conn();
+        let mut statement = conn
+            .prepare(
+                "SELECT id, created_at, symbol, strategy, result_json
+                 FROM backtests ORDER BY id DESC LIMIT ?1",
+            )
+            .map_err(db_error)?;
+        let rows = statement
+            .query_map(params![limit as i64], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            })
+            .map_err(db_error)?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, created_at, symbol, strategy, json) = row.map_err(db_error)?;
+            // A row written by an older schema still lists; it just shows the
+            // fields it has, and opening it reports the mismatch honestly.
+            let parsed: Value = serde_json::from_str(&json).unwrap_or(Value::Null);
+            let metrics = &parsed["metrics"];
+            out.push(crate::backtest::BacktestSummary {
+                id,
+                created_at,
+                symbol,
+                strategy,
+                mode: parsed["mode"].as_str().unwrap_or("auto").to_string(),
+                days: parsed["days"].as_i64().unwrap_or(0),
+                total_return_pct: metrics["totalReturnPct"].as_f64().unwrap_or(0.0),
+                max_drawdown_pct: metrics["maxDrawdownPct"].as_f64().unwrap_or(0.0),
+                trades: metrics["trades"].as_u64().unwrap_or(0) as usize,
+            });
+        }
+        Ok(out)
+    }
+
+    /// The stored result JSON for one run.
+    pub fn backtest_result(&self, id: i64) -> Result<Option<String>, AppError> {
+        let conn = self.conn();
+        conn.query_row(
+            "SELECT result_json FROM backtests WHERE id = ?1",
+            params![id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(db_error)
+    }
+
+    /// One loop decision, traded or not. The journal is the loop's memory of
+    /// why it did (or did not) do something, so it is written for every symbol
+    /// on every tick.
+    pub fn record_loop_decision(
+        &self,
+        decision: &crate::loop_engine::Decision,
+        dry_run: bool,
+    ) -> Result<(), AppError> {
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO loop_decisions
+                (at, symbol, action, reason, price, qty, notional, order_id, dry_run)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                decision.at,
+                decision.symbol,
+                decision.action,
+                decision.reason,
+                decision.price,
+                decision.qty,
+                decision.notional,
+                decision.order_id,
+                i64::from(dry_run)
+            ],
+        )
+        .map_err(db_error)?;
+        Ok(())
+    }
+
+    /// Newest loop decisions, camelCase for the wire.
+    pub fn loop_decisions(&self, limit: usize) -> Result<Vec<Value>, AppError> {
+        let conn = self.conn();
+        let mut statement = conn
+            .prepare(
+                "SELECT at, symbol, action, reason, price, qty, notional, order_id, dry_run
+                 FROM loop_decisions ORDER BY id DESC LIMIT ?1",
+            )
+            .map_err(db_error)?;
+        let rows = statement
+            .query_map(params![limit as i64], |row| {
+                Ok(serde_json::json!({
+                    "at": row.get::<_, String>(0)?,
+                    "symbol": row.get::<_, String>(1)?,
+                    "action": row.get::<_, String>(2)?,
+                    "reason": row.get::<_, String>(3)?,
+                    "price": row.get::<_, Option<f64>>(4)?,
+                    "qty": row.get::<_, Option<f64>>(5)?,
+                    "notional": row.get::<_, Option<f64>>(6)?,
+                    "orderId": row.get::<_, Option<String>>(7)?,
+                    "dryRun": row.get::<_, i64>(8)? != 0,
+                }))
+            })
+            .map_err(db_error)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_error)
+    }
+
+    /// Pinned symbols, oldest first so the list does not jump on add.
+    pub fn watchlist(&self) -> Result<Vec<String>, AppError> {
+        let conn = self.conn();
+        let mut statement = conn
+            .prepare("SELECT symbol FROM watchlist ORDER BY added_at, symbol")
+            .map_err(db_error)?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(db_error)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_error)
+    }
+
+    /// Add one symbol. Idempotent: a second add keeps the original position.
+    pub fn add_watch(&self, symbol: &str) -> Result<(), AppError> {
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO watchlist (symbol, added_at) VALUES (?1, ?2)
+             ON CONFLICT(symbol) DO NOTHING",
+            params![symbol, Utc::now().to_rfc3339()],
+        )
+        .map_err(db_error)?;
+        Ok(())
+    }
+
+    pub fn remove_watch(&self, symbol: &str) -> Result<(), AppError> {
+        let conn = self.conn();
+        conn.execute("DELETE FROM watchlist WHERE symbol = ?1", params![symbol])
+            .map_err(db_error)?;
+        Ok(())
+    }
+
+    /// Replace the watch order. `added_at` is the sort key, so a reorder rewrites
+    /// it to strictly increasing stamps in the requested order.
+    pub fn set_watch_order(&self, symbols: &[String]) -> Result<(), AppError> {
+        let conn = self.conn();
+        let now = Utc::now();
+        for (index, symbol) in symbols.iter().enumerate() {
+            let stamp = (now + chrono::Duration::milliseconds(index as i64)).to_rfc3339();
+            conn.execute(
+                "UPDATE watchlist SET added_at = ?2 WHERE symbol = ?1",
+                params![symbol, stamp],
+            )
+            .map_err(db_error)?;
+        }
+        Ok(())
+    }
+
+    // ---- price alerts ----------------------------------------------------
+
+    /// Every alert, pending first then newest, so the pane lists what still watches.
+    pub fn alerts(&self) -> Result<Vec<Alert>, AppError> {
+        let conn = self.conn();
+        let mut statement = conn
+            .prepare(
+                "SELECT id, symbol, direction, price, created_at, triggered_at, triggered_price
+                 FROM alerts
+                 ORDER BY (triggered_at IS NOT NULL), created_at DESC",
+            )
+            .map_err(db_error)?;
+        let rows = statement
+            .query_map([], alert_from_row)
+            .map_err(db_error)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_error)
+    }
+
+    /// Pending alerts only, for the check pass.
+    pub fn pending_alerts(&self) -> Result<Vec<Alert>, AppError> {
+        let conn = self.conn();
+        let mut statement = conn
+            .prepare(
+                "SELECT id, symbol, direction, price, created_at, triggered_at, triggered_price
+                 FROM alerts WHERE triggered_at IS NULL ORDER BY created_at",
+            )
+            .map_err(db_error)?;
+        let rows = statement
+            .query_map([], alert_from_row)
+            .map_err(db_error)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_error)
+    }
+
+    pub fn add_alert(&self, symbol: &str, direction: &str, price: f64) -> Result<Alert, AppError> {
+        let conn = self.conn();
+        let created_at = Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO alerts (symbol, direction, price, created_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![symbol, direction, price, created_at],
+        )
+        .map_err(db_error)?;
+        Ok(Alert {
+            id: conn.last_insert_rowid(),
+            symbol: symbol.to_string(),
+            direction: direction.to_string(),
+            price,
+            created_at,
+            triggered_at: None,
+            triggered_price: None,
+        })
+    }
+
+    pub fn remove_alert(&self, id: i64) -> Result<(), AppError> {
+        let conn = self.conn();
+        conn.execute("DELETE FROM alerts WHERE id = ?1", params![id])
+            .map_err(db_error)?;
+        Ok(())
+    }
+
+    /// Mark one alert fired at a price. Only fires once, even if called twice.
+    pub fn trigger_alert(&self, id: i64, price: f64) -> Result<(), AppError> {
+        let conn = self.conn();
+        conn.execute(
+            "UPDATE alerts SET triggered_at = ?2, triggered_price = ?3
+             WHERE id = ?1 AND triggered_at IS NULL",
+            params![id, Utc::now().to_rfc3339(), price],
+        )
+        .map_err(db_error)?;
+        Ok(())
+    }
+
     pub fn stats(&self) -> Result<StorageStats, AppError> {
         let conn = self.conn();
         let count = |table: &str| -> Result<i64, AppError> {
@@ -433,6 +758,18 @@ impl Storage {
             backtests: count("backtests")?,
         })
     }
+}
+
+fn alert_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Alert> {
+    Ok(Alert {
+        id: row.get(0)?,
+        symbol: row.get(1)?,
+        direction: row.get(2)?,
+        price: row.get(3)?,
+        created_at: row.get(4)?,
+        triggered_at: row.get(5)?,
+        triggered_price: row.get(6)?,
+    })
 }
 
 fn upsert_order(conn: &Connection, order: &Value, captured_at: &str) -> rusqlite::Result<()> {
@@ -518,6 +855,7 @@ mod tests {
             symbol: "msft".to_string(),
             range: "1Y".to_string(),
             blotter_tab: "orders".to_string(),
+            ..UiState::default()
         };
 
         storage.save_ui_state(&saved).unwrap();
@@ -532,6 +870,7 @@ mod tests {
                 symbol: "<bad>".to_string(),
                 range: "10Y".to_string(),
                 blotter_tab: "wat".to_string(),
+                ..UiState::default()
             })
             .unwrap();
         let fallback = storage.ui_state().unwrap();
@@ -553,6 +892,7 @@ mod tests {
                 symbol: "TSLA".to_string(),
                 range: "1D".to_string(),
                 blotter_tab: "orders".to_string(),
+                ..UiState::default()
             })
             .unwrap();
         drop(storage);
@@ -565,6 +905,21 @@ mod tests {
         let _ = fs::remove_file(&path);
         let _ = fs::remove_file(sibling(&path, "-wal"));
         let _ = fs::remove_file(sibling(&path, "-shm"));
+    }
+
+    #[test]
+    fn ui_state_keeps_crypto_pairs_and_clamps_pane_sizes() {
+        let state = UiState {
+            symbol: "paxg/usd".to_string(),
+            rail_width: Some(9_999.0),
+            blotter_height: Some(1.0),
+            ..UiState::default()
+        }
+        .sanitized();
+
+        assert_eq!(state.symbol, "PAXG/USD");
+        assert_eq!(state.rail_width, Some(560.0));
+        assert_eq!(state.blotter_height, Some(140.0));
     }
 
     #[test]
@@ -646,5 +1001,104 @@ mod tests {
         assert_eq!(stats.accounts, 1);
         assert_eq!(stats.positions, 1);
         assert_eq!(stats.orders, 1);
+    }
+}
+
+#[cfg(test)]
+mod watch_tests {
+    use super::*;
+
+    fn temp_storage(name: &str) -> Storage {
+        let path = std::env::temp_dir().join(format!(
+            "traiding-watch-{}-{name}.db",
+            std::process::id()
+        ));
+        let _ = fs::remove_file(&path);
+        Storage::open(path).expect("storage opens")
+    }
+
+    #[test]
+    fn watchlist_adds_once_and_removes() {
+        let storage = temp_storage("add-remove");
+        storage.add_watch("AAPL").unwrap();
+        storage.add_watch("AAPL").unwrap();
+        storage.add_watch("PAXG/USD").unwrap();
+
+        assert_eq!(storage.watchlist().unwrap(), vec!["AAPL", "PAXG/USD"]);
+
+        storage.remove_watch("AAPL").unwrap();
+        assert_eq!(storage.watchlist().unwrap(), vec!["PAXG/USD"]);
+    }
+
+    #[test]
+    fn watchlist_survives_a_reopen() {
+        let first = temp_storage("reopen");
+        first.add_watch("NVDA").unwrap();
+        let path = first.path().to_path_buf();
+        drop(first);
+
+        let reopened = Storage::open(path).expect("reopen");
+        assert_eq!(reopened.watchlist().unwrap(), vec!["NVDA"]);
+    }
+
+    #[test]
+    fn stored_backtests_list_newest_first_with_metrics() {
+        let storage = temp_storage("history");
+        let result = r#"{"mode":"auto","days":365,"metrics":{"totalReturnPct":12.5,
+            "maxDrawdownPct":-4.0,"trades":3}}"#;
+        storage
+            .record_backtest("AAPL", "SMA crossover", "{}", result)
+            .unwrap();
+        storage
+            .record_backtest("MSFT", "SMA crossover", "{}", result)
+            .unwrap();
+
+        let runs = storage.list_backtests(10).unwrap();
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].symbol, "MSFT");
+        assert_eq!(runs[0].trades, 3);
+        assert!((runs[1].total_return_pct - 12.5).abs() < 1e-9);
+
+        let id = runs[0].id;
+        let json = storage.backtest_result(id).unwrap().expect("stored result");
+        assert!(json.contains("totalReturnPct"));
+        assert_eq!(storage.backtest_result(9_999).unwrap(), None);
+    }
+
+    #[test]
+    fn alerts_persist_trigger_once_and_remove() {
+        let storage = temp_storage("alerts");
+        let alert = storage.add_alert("AAPL", "above", 200.0).unwrap();
+        storage.add_alert("NVDA", "below", 100.0).unwrap();
+
+        assert_eq!(storage.pending_alerts().unwrap().len(), 2);
+
+        storage.trigger_alert(alert.id, 201.5).unwrap();
+        // A second trigger is a no-op, so a re-poll cannot move the fill price.
+        storage.trigger_alert(alert.id, 250.0).unwrap();
+
+        let pending = storage.pending_alerts().unwrap();
+        assert_eq!(pending.len(), 1, "only the untriggered alert stays pending");
+
+        let all = storage.alerts().unwrap();
+        let fired = all.iter().find(|row| row.id == alert.id).unwrap();
+        assert_eq!(fired.triggered_price, Some(201.5));
+        assert!(fired.triggered_at.is_some());
+
+        storage.remove_alert(alert.id).unwrap();
+        assert_eq!(storage.alerts().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn reordering_rewrites_the_watch_order() {
+        let storage = temp_storage("reorder-watch");
+        storage.add_watch("AAPL").unwrap();
+        storage.add_watch("NVDA").unwrap();
+        storage.add_watch("SPY").unwrap();
+
+        storage
+            .set_watch_order(&["SPY".to_string(), "AAPL".to_string(), "NVDA".to_string()])
+            .unwrap();
+        assert_eq!(storage.watchlist().unwrap(), vec!["SPY", "AAPL", "NVDA"]);
     }
 }

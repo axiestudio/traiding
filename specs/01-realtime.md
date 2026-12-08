@@ -4,9 +4,10 @@ Status: accepted for implementation.
 
 ## Goal
 
-While a session is connected, the terminal shows the selected symbol's IEX quote
-and last trade as they happen, and refreshes positions/orders when Alpaca reports
-an order event. REST polling remains a fallback, not the primary feed.
+While a session is connected, the terminal shows the selected symbol's quote and
+last trade as they happen (IEX for equities, v1beta3 for crypto), and refreshes
+positions/orders when Alpaca reports an order event. REST polling remains a
+fallback, not the primary feed.
 
 ## Process and security
 
@@ -17,16 +18,22 @@ an order event. REST polling remains a fallback, not the primary feed.
   and a symbol change repoints the market subscription without reconnecting.
 - `apca`'s `Client::subscribe` is used directly. The bundled Alpaca CLI stays a
   sidecar for diagnostics and is not a subprocess dependency of the feed.
+- Crypto connects `RealtimeData<CustomUrl<CryptoUrl>>`; the source class is part
+  of the socket, so an equity ↔ crypto symbol change reconnects rather than
+  sending an invalid subscription.
 
 ## Market stream
 
-- Source: `RealtimeData<IEX>`. Subscribe to `quotes` and `trades` for exactly one
-  symbol.
+- Source: `RealtimeData<IEX>` for equities. Subscribe to `quotes` and `trades`
+  for exactly one symbol.
 - Events emitted to the UI:
   - `market:quote` — `{ symbol, time, bid, ask, bidSize, askSize, mid }`
   - `market:trade` — `{ symbol, price, size, time }`
   - `stream:status` — `{ channel: "market", state: "connecting" | "live" | "offline" }`
-- Time is RFC 3339. Prices are numbers; sizes are whole-share numbers.
+- Crypto uses `wss://stream.data.alpaca.markets/v1beta3/crypto/us` and the same
+  event shapes. Crypto sizes can be fractional, so event sizes are numbers, not
+  whole shares.
+- Time is RFC 3339. Prices are numbers.
 - Unknown or late events for a previous symbol are ignored by the UI.
 - Reconnect: exponential backoff from 2 s to 30 s. On reconnect, resubscribe to
   the current symbol (the latest value in a `watch` channel).
@@ -49,7 +56,8 @@ an order event. REST polling remains a fallback, not the primary feed.
 | --- | --- | --- |
 | Environment pre-auth at startup | starts when UI sends the symbol | starts at setup |
 | `connect` | starts when UI sends the symbol | starts immediately |
-| symbol change | unsubscribe old, subscribe new | unchanged |
+| symbol change, same class | unsubscribe old, subscribe new | unchanged |
+| symbol change, equity ↔ crypto | reconnect the market socket | unchanged |
 | `disconnect` | aborted | aborted |
 
 `set_stream_symbol` is idempotent: the same symbol does nothing, a new symbol
@@ -75,5 +83,5 @@ repoints the subscription, no session is a no-op rather than an error.
 
 ## Non-goals
 
-- SIP feed, options/crypto streams, and full order-book depth.
+- SIP feed, options streams, and full order-book depth.
 - Persisting every tick. Only the latest quote is stored, as today.

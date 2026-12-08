@@ -4,14 +4,20 @@
 //! from the environment, and the Tauri window whose webview hosts the UI.
 
 mod agent;
+mod alerts;
 mod backtest;
 mod cli;
 mod commands;
 mod config;
+mod crypto;
 mod error;
 mod state;
+mod indicators;
+mod loop_engine;
 mod storage;
+mod strategy;
 mod stream;
+mod watchlist;
 
 use std::sync::Arc;
 
@@ -67,9 +73,28 @@ pub fn run() {
             commands::get_asset,
             commands::get_bars,
             commands::get_quote,
+            commands::get_technicals,
             commands::set_stream_symbol,
             commands::feed_status,
             backtest::run_backtest,
+            backtest::sweep_backtest,
+            backtest::replay_backtest,
+            backtest::list_backtests,
+            backtest::get_backtest,
+            backtest::screen_strategies,
+            watchlist::get_watchlist,
+            watchlist::add_watch,
+            watchlist::remove_watch,
+            watchlist::reorder_watch,
+            watchlist::watchlist_quotes,
+            alerts::list_alerts,
+            alerts::add_alert,
+            alerts::remove_alert,
+            alerts::check_alerts,
+            loop_engine::loop_status,
+            loop_engine::loop_start,
+            loop_engine::loop_stop,
+            loop_engine::loop_log,
             commands::get_overview,
             commands::get_ui_state,
             commands::save_ui_state,

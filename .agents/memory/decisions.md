@@ -61,8 +61,18 @@ arithmetic, because `Num`'s `Display` is the exact decimal it holds.
 `src/stream.rs`; the webview only receives Tauri events. That keeps credentials
 out of the webview and avoids a second process or HTTP bridge. The market loop
 holds one socket and repoints its subscription through a `watch` channel, so a
-symbol change does not reconnect. Backoff is 2–30 s; REST polling at 15 s/20 s
-stays as a fallback.
+symbol change within a class does not reconnect. Backoff is 2–30 s; REST polling
+at 15 s/20 s stays as a fallback. Crypto uses
+`RealtimeData<CustomUrl<CryptoUrl>>`; equity ↔ crypto changes reconnect.
+
+## Gold via PAXG/USD, not XAU/USD
+
+Alpaca has no forex or spot-gold endpoint. `PAXG/USD` is a gold-backed token on
+the v1beta3 crypto feed and trades 24/7; `GLD` and `IAU` are the equity-market
+ETF alternatives. The crypto REST calls and raw `/v2/orders` live in
+`src/crypto.rs` because the `apca` SDK only types US-equity endpoints. PAXG data
+has bad wicks (a 5000 print on an 1820 candle), so `crypto::bars` clamps a wick to
+15 % beyond the body midpoint; the open and close are never changed.
 
 ## SMA crossover backtest, no Python/sidecar
 
@@ -86,3 +96,104 @@ capabilities (watchlist, palette, autocomplete) are deliberately deferred.
 | Tauri + HTTP loopback | keeps the port and CORS problems, gains nothing over IPC |
 | Tailwind on top of Astryx | two styling systems; user preferred Astryx alone |
 | Server-side rendering the UI | no benefit in a single-user local app |
+
+## Backtesting: two modes over one engine — not two engines
+
+Auto (SMA simulator) and Manual (human replay) share `Account`, metric
+definitions and the `BacktestResult` shape. Rejected alternatives:
+
+- **A separate replay engine in TypeScript.** Equity would then exist in two
+  places and disagree the first time a fee changed. The pane owns the cursor;
+  Rust owns the money.
+- **Manual as "record then simulate".** That hides the fold structure rewind
+  needs, and makes every rewind a full re-simulation of a moving window.
+- **Accepting trades without a rejection channel.** Silently dropping an
+  impossible order is how a backtest starts lying; `rejections[]` is rendered.
+
+Fill asymmetry (next open for Auto, same close for Manual) is deliberate and
+documented in the pane; see [backtesting.md](backtesting.md).
+
+## TradingView: the iframe widget by URL — not the loader script
+
+The widget's standard snippet pulls `s3.tradingview.com/external-embedding/…js`
+into our document, which forces `script-src` to trust a third party and gives
+that script DOM access to the app shell. We embed
+`https://www.tradingview.com/widgetembed/?…` in an `<iframe>` instead, so the CSP
+relaxation is exactly one directive: `frame-src https://www.tradingview.com`.
+
+Cost: no postMessage bridge, so a symbol change remounts the iframe. Accepted for
+a research surface that no app number depends on.
+
+## The loop proposes; it does not decide for you
+
+`src/loop_engine.rs` runs a supervised tick, and the defaults are the design:
+
+- **`dry_run = true`.** Starting the loop proposes orders with a notional; it
+  only sends when the user selects `Paper`. The reason is that a background task
+  that trades on its own is a different product, one that needs its own audit
+  story; this terminal is one where a human sees every order.
+- **A live session is forced to dry run.** No flag overrides it. The pane says
+  `Live account: signal only`. Unattended real-money trading is out of scope by
+  decision, not by omission.
+- **One halt path.** Stop, daily-loss breach, disconnect and three consecutive
+  tick errors all end in `LoopEngine::halt(reason)`. Multiple "stop" mechanisms
+  is how a loop keeps running after you thought it stopped.
+- **One order code path.** The loop calls the same helpers the ticket and the
+  blotter call, so a loop order cannot drift from a clicked one.
+- **Journal every symbol every tick.** `loop_decisions` answers "why did it skip?"
+  from the engine's own record, which is the only way an unattended process is
+  reviewable after the fact.
+
+## Indicators: the `ta` crate, wrapped, not reimplemented
+
+`src/indicators.rs` depends on [`ta`](https://github.com/greyblake/ta-rs) (MIT,
+~880★) instead of hand-rolling RSI/MACD/ATR/Bollinger. Reasons:
+
+- its `Next` trait is incremental, which is what a live tick needs — a batch-only
+  library would rescan history on every poll;
+- the arithmetic is the part worth not owning: EMA seeding, Wilder smoothing and
+  band multipliers have edge cases that a hand-rolled version gets subtly wrong.
+
+Cost: no release since 2021. Mitigated by pinning the version and keeping the
+import inside one file, so a swap is a rewrite of `indicators.rs` only, not of any
+strategy.
+
+The one thing the wrapper does add is **warm-up masking**: `ta` returns a value
+from the first bar, and a 3-bar RSI is noise. Every series yields `Option<f64>`,
+`None` until it is real. That is tested.
+
+## Strategies are regimes, not two implementations
+
+`src/strategy.rs` produces one `Option<bool>` per bar ("want long?"). The
+backtest acts on transitions, the loop on the last value. Rejected alternative:
+separate signal code in each, which is how a backtest starts describing something
+the live system does not do.
+
+RSI and Bollinger regimes are **stateful** (enter at a level, exit at another).
+A per-bar threshold comparison produces a coin flip in the 30–70 band; the test
+`the_rsi_strategy_buys_a_washout_and_exits_a_rally` pins the stateful behaviour.
+
+## Sizing: ATR risk is opt-in, and the gate reads the computed size
+
+Flat notional stays the default because it is what people expect when they type a
+number. `ATR risk` divides a fixed dollar risk by the stop distance, so a volatile
+name gets a smaller position instead of a bigger loss. The important part is where
+the check lives: `gate()` receives the **computed** notional, so a volatility-sized
+entry cannot bypass "notional over equity" by being derived after the check.
+
+## The strategy screen resets capital at the split
+
+`screen_strategies` splits the window at 70% and reports test, holdout and full
+metrics for all four rules, ranked by **holdout** Sharpe.
+
+Three decisions inside that are deliberate:
+
+- **Reset the cash at the split.** Carrying test gains into the holdout lets a
+  lucky first half pay for a losing second — the exact illusion the screen exists
+  to break. Each half is its own run with the same starting cash.
+- **Rank on the holdout, not the full window.** The full-window number is printed
+  because people look for it, but ordering by it is how a screen becomes a
+  marketing asset. `ranking_uses_out_of_sample_sharpe_first` pins the behaviour.
+- **No parameter search.** The screen uses the textbook defaults and never tunes
+  them. An optimiser over a holdout turns the holdout into training data, which
+  makes the whole block dishonest.

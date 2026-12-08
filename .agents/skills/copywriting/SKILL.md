@@ -60,21 +60,55 @@ live mode. Switch mode.` / `Live trading. Real money.` / `Stored locally.`
 `market closed` / `market unknown` / `paper` / `live` / `feed live` /
 `feed polling`
 
-**Blotter** — `Positions` / `Orders` / `Close` / `Cancel` / `No open positions` /
-`No orders` / `Symbol` / `Qty` / `Avg entry` / `Last` / `Value` / `P/L` /
-`Side` / `Type` / `Filled` / `Avg price` / `Status`
+**Blotter** — `Positions` / `Orders` / `Close` / `Confirm` / `Cancel` /
+`No open positions` / `No orders` / `No open orders` / `All` / `Open` /
+`Symbol` / `Qty` / `Avg entry` / `Last` / `Day P/L` / `Value` / `P/L` /
+`Unrealized` / `Side` / `Type` / `Filled` / `Avg price` / `TIF` / `Time` /
+`Status`
 
-**Ticket** — `Order ticket` / `Buy` / `Sell` / `Shares` / `Notional` /
+**Ticket** — `Order ticket` / `Buy` / `Sell` / `Shares` / `Units` / `Notional` /
 `Quantity` / `Type` / `TIF` / `Limit` / `Stop` / `Day` / `GTC` / `IOC` / `FOK` /
 `Est. cost` / `Est. proceeds` / `Buying power` / `Held` / `Buy AAPL`
 
-**Rail / backtest** — `Trade` / `Backtest` / `Range` / `Fast` / `Slow` /
-`Starting cash` / `Run backtest` / `Running…` / `Return` / `Benchmark` /
-`Max drawdown` / `Win rate` / `Trades` / `Equity` / `SMA crossover` /
-`Strategy` / `Buy & hold` / `No runs yet` / `Open`
+**Rail / backtest** — `Trade` / `Backtest` / `Auto` / `Manual` / `Range` /
+`Fast SMA` / `Slow SMA` / `Starting cash` / `Fee (bps)` / `Slippage (bps)` /
+`Run backtest` / `Running…` / `Return` / `Benchmark` / `CAGR` / `Max DD` /
+`Sharpe` / `Sortino` / `Calmar` / `Profit factor` / `Win rate` / `Expectancy` /
+`Trades` / `Exposure` / `Under water` / `Streaks` / `Equity` / `Score` /
+`SMA crossover` / `Manual replay` / `Strategy` / `Buy & hold` / `Recent` /
+`No runs yet` / `Open`
+
+**Replay** — `Price` / `Equity` / `Back` / `Forward` / `Buy` / `Sell` / `Flat` /
+`Qty` / `All` / `Undo` / `Reset` / `At close` / `Next open` /
+`Replay to the last bar for a score`
+
+**Watch** — `Watch` / `Watched` / `No symbols` / `Add AAPL` / `AAPL pinned` /
+`Remove AAPL` / `Last` / `Change`
+
+**Loop** — `Loop` / `Idle` / `Halted` / `Dry run` / `Paper` / `Start` / `Stop` /
+`Ticks` / `Next` / `Day` / `Interval` / `Notional` / `Max positions` /
+`Daily loss %` / `Proposes only · never sends` / `Sends paper orders` /
+`Live account: signal only` / `No decisions yet` / `Add symbols` /
+`Connect to run the loop`
+
+**Chart engine** — `Chart` / `TV` / `Chart by TradingView` /
+`TV needs internet · switch to Chart`
+
+**Strategies** — `SMA cross` / `MACD` / `RSI reversion` / `Bollinger` /
+`Fast SMA` / `Slow SMA` / `Fast EMA` / `Slow EMA` / `RSI period` / `Oversold` /
+`Overbought` / `Period` / `Std devs`
+
+**Sizing** — `Notional` / `ATR risk` / `Risk %` / `ATR ×`
+
+**Screen** — `Compare` / `Compare all` / `Screening…` / `Test` / `Holdout` /
+`Sharpe` / `Holdout from …`
+
+**Technicals strip** — `RSI` / `MACD` / `ATR` / `Bands` / `Warming up`
 
 **Agent** — `OpenRouter key` / `Stored locally.` / `Change key` / `Save` /
 `Positions` / `Orders` / `Quote` / `Ask the agent` / `Send`
+
+**Symbols** — `Gold · 24/7` / `Gold ETF` / `24/7` / `crypto` / `IEX`
 
 **States** — `Loading AAPL…` / `No bars for AAPL` / `Order submitted` /
 `Order canceled` / `Order filled` / `Order rejected` / `Order expired` /

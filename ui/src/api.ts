@@ -44,6 +44,8 @@ export interface Quote {
   bid_size: number
   ask_size: number
   mid: number
+  /** Bid-ask spread in bps of the mid; `0` when one side is missing. */
+  spreadBps: number
 }
 
 export interface Account {
@@ -80,6 +82,7 @@ export interface Position {
   avg_entry_price?: string
   average_entry_price?: string
   side?: string
+  qty_available?: string
   market_value?: string
   cost_basis?: string
   current_price?: string
@@ -89,6 +92,10 @@ export interface Position {
   unrealized_gain_total?: string
   unrealized_plpc?: string
   unrealized_gain_total_percent?: string
+  unrealized_intraday_pl?: string
+  unrealized_intraday_plpc?: string
+  unrealized_gain_today?: string
+  unrealized_gain_today_percent?: string
   /** Astryx's Table requires `Record<string, unknown>` rows. */
   [key: string]: unknown
 }
@@ -156,6 +163,12 @@ export interface UiState {
   symbol: string
   range: string
   blotterTab: string
+  railWidth?: number | null
+  blotterHeight?: number | null
+  /** `lwc` is the bundled chart; `tv` is the TradingView widget. */
+  chartEngine?: string | null
+  /** `trade`, `backtest` or `agent` — the rail pane that was open. */
+  railTab?: string | null
 }
 
 export interface StorageStats {
@@ -177,6 +190,7 @@ export interface StreamQuote {
   bidSize: number
   askSize: number
   mid: number
+  spreadBps: number
 }
 
 export interface StreamTrade {
@@ -201,19 +215,49 @@ export interface OrderUpdateEvent {
   order: Order
 }
 
+export type BacktestMode = 'auto' | 'manual'
+export type TradeSide = 'buy' | 'sell'
+
+/** One manual replay decision. A missing `qty` means "all of it". */
+export interface Execution {
+  time: number
+  side: TradeSide
+  qty?: number | null
+}
+
 export interface BacktestRequest {
   symbol: string
+  /** Defaults to `auto` on the Rust side, so older callers keep working. */
+  mode?: BacktestMode
   days: number
-  fast: number
-  slow: number
+  strategy?: StrategyId
+  strategyParams?: StrategyParams
+  fast?: number
+  slow?: number
   initialCash: number
-  feeBps: number
+  feeBps?: number
+  slippageBps?: number
+  executions?: Execution[]
 }
 
 export interface EquityPoint {
   time: number
   equity: number
   benchmark: number
+}
+
+/** One point of the underwater curve; `pct` is always <= 0. */
+export interface DrawdownPoint {
+  time: number
+  pct: number
+}
+
+/** One calendar month's return, `pct` from the previous month's close. */
+export interface MonthReturn {
+  year: number
+  /** 1–12. */
+  month: number
+  pct: number
 }
 
 export interface ClosedTrade {
@@ -224,6 +268,7 @@ export interface ClosedTrade {
   qty: number
   pnl: number
   returnPct: number
+  holdingDays: number
 }
 
 export interface OpenPosition {
@@ -234,37 +279,241 @@ export interface OpenPosition {
   unrealizedPnl: number
 }
 
-export interface BacktestResult {
+/** Every percentage is percentage points. */
+export interface Metrics {
+  totalReturnPct: number
+  benchmarkReturnPct: number
+  cagrPct: number
+  maxDrawdownPct: number
+  drawdownDays: number
+  sharpe: number
+  sortino: number
+  calmar: number
+  winRatePct: number
+  profitFactor: number
+  avgWinPct: number
+  avgLossPct: number
+  expectancyPct: number
+  exposurePct: number
+  longestWinStreak: number
+  longestLossStreak: number
+  trades: number
+  wins: number
+  losses: number
+  /** Average holding period in days across closed trades. */
+  avgHoldDays: number
+  /** Best and worst round-trip return in percent. */
+  bestTradePct: number
+  worstTradePct: number
+}
+
+/** One loop tick's decision for one symbol. Every tick journals every symbol. */
+export interface LoopDecision {
+  at: string
+  symbol: string
+  action: 'buy' | 'sell' | 'propose' | 'hold' | 'skip' | 'halt' | 'error'
+  reason: string
+  price: number | null
+  qty: number | null
+  notional: number | null
+  orderId: string | null
+}
+
+/** Latest indicator read for one symbol, from `src/indicators.rs`. */
+export interface Technicals {
+  close: number
+  rsi: number | null
+  macd: number | null
+  macdSignal: number | null
+  macdHistogram: number | null
+  atr: number | null
+  atrPct: number | null
+  bbUpper: number | null
+  bbMiddle: number | null
+  bbLower: number | null
+  bars: number
+}
+
+/** Windows and thresholds for a strategy. All optional: Rust fills defaults. */
+export interface StrategyParams {
+  fast?: number
+  slow?: number
+  rsiPeriod?: number
+  oversold?: number
+  overbought?: number
+  bbPeriod?: number
+  bbMultiplier?: number
+  channelPeriod?: number
+}
+
+/** One parameter set from a sweep, with its headline metrics. */
+export interface SweepRow {
+  label: string
+  totalReturnPct: number
+  sharpe: number
+  maxDrawdownPct: number
+  trades: number
+  params: StrategyParams
+}
+
+export interface SweepResult {
   symbol: string
   strategy: string
+  days: number
+  evaluated: number
+  rows: SweepRow[]
+}
+
+/** How many parameter sets a sweep tests before ranking; mirrors the Rust cap. */
+export const SWEEP_LIMIT = 12
+
+export type StrategyId = 'sma' | 'macd' | 'rsi' | 'bollinger' | 'donchian'
+
+export interface LoopConfig {
+  intervalSecs: number
   fast: number
   slow: number
+  notional: number
+  maxPositions: number
+  maxDailyLossPct: number
+  dryRun: boolean
+  symbols: string[]
+  strategy: StrategyId
+  atrSizing: boolean
+  atrMult: number
+  riskPct: number
+}
+
+export interface LoopStatus {
+  running: boolean
+  halted: string | null
+  startedAt: string | null
+  ticks: number
+  errors: number
+  nextTickInSecs: number | null
+  equity: number | null
+  dayPlPct: number | null
+  /** True when orders may actually be sent. Never true on a live account. */
+  armed: boolean
+  paper: boolean
+  config: LoopConfig
+  decisions: LoopDecision[]
+}
+
+/** One price alert. Fires once when the tape reaches `price`. */
+export interface Alert {
+  id: number
+  symbol: string
+  direction: 'above' | 'below'
+  price: number
+  createdAt: string
+  triggeredAt?: string | null
+  triggeredPrice?: number | null
+}
+
+/** One row of the watch strip. Prices are `null` until a snapshot arrives. */
+export interface WatchRow {
+  symbol: string
+  price: number | null
+  prevClose: number | null
+  changePct: number | null
+}
+
+/** One strategy's score across the full window, the test half and the holdout. */
+export interface ScreenRow {
+  strategy: StrategyId
+  label: string
+  metrics: Metrics
+  inSample: Metrics
+  outSample: Metrics
+  tradesIn: number
+  tradesOut: number
+}
+
+/** All strategies scored on one symbol, ranked by holdout Sharpe. */
+export interface ScreenResult {
+  symbol: string
   days: number
   start: string
   end: string
+  splitDate: string
+  splitPct: number
+  rows: ScreenRow[]
+  fees: number
+  slippage: number
+}
+
+/** One stored run, as the history list needs it. */
+export interface BacktestSummary {
+  id: number
+  createdAt: string
+  symbol: string
+  strategy: string
+  mode: BacktestMode
+  days: number
+  totalReturnPct: number
+  maxDrawdownPct: number
+  trades: number
+}
+
+/** A priced manual decision, so the pane can rewind without recomputing. */
+export interface Decision {
+  time: number
+  side: TradeSide
+  qty: number
+  price: number
+  fee: number
+  cashAfter: number
+  qtyAfter: number
+  equityAfter: number
+  /** Realised P/L on a sell; absent on a buy. */
+  pnl?: number | null
+}
+
+/** A manual decision the engine refused. */
+export interface Rejection {
+  time: number
+  side: TradeSide
+  reason: string
+}
+
+export interface BacktestResult {
+  mode: BacktestMode
+  symbol: string
+  strategy: string
+  start: string
+  end: string
+  days: number
   initialCash: number
   finalEquity: number
-  totalReturnPct: number
-  benchmarkReturnPct: number
-  maxDrawdownPct: number
-  winRatePct: number
-  trades: number
-  wins: number
+  metrics: Metrics
   equityCurve: EquityPoint[]
   closedTrades: ClosedTrade[]
   openPosition: OpenPosition | null
+  decisions: Decision[]
+  rejections: Rejection[]
+  manualVsBenchmarkPct: number
+  /** One point per equity bar; empty for runs stored before this field existed. */
+  drawdownCurve: DrawdownPoint[]
+  /** Calendar-month returns derived from the equity curve. */
+  monthlyReturns: MonthReturn[]
 }
 
 export interface CreateOrderRequest {
   symbol: string
   side: 'buy' | 'sell'
-  type: 'market' | 'limit' | 'stop' | 'stop_limit'
+  type: 'market' | 'limit' | 'stop' | 'stop_limit' | 'trailing_stop'
   qty?: number
   notional?: number
   limitPrice?: number
   stopPrice?: number
+  /** Trail percent for a trailing-stop order. */
+  trailPercent?: number
   timeInForce?: 'day' | 'gtc' | 'ioc' | 'fok'
   extendedHours?: boolean
+  /** Bracket exit legs; both must be set together. Equities only. */
+  takeProfit?: number
+  stopLoss?: number
 }
 
 // ---------------------------------------------------------------------------
@@ -313,6 +562,57 @@ export const api = {
   runBacktest: (req: BacktestRequest) =>
     invoke<BacktestResult>('run_backtest', { req }),
 
+  /** Evaluate a manual replay without storing it. Cheap enough to call per click. */
+  replayBacktest: (req: BacktestRequest) =>
+    invoke<BacktestResult>('replay_backtest', { req }),
+
+  listBacktests: (limit = 8) => invoke<BacktestSummary[]>('list_backtests', { limit }),
+
+  getBacktest: (id: number) => invoke<BacktestResult>('get_backtest', { id }),
+
+  /** Test every parameter set in a strategy's grid; nothing is stored. */
+  sweepBacktest: (req: {
+    symbol: string
+    days?: number
+    strategy?: string
+    initialCash?: number
+    feeBps?: number
+    slippageBps?: number
+  }) => invoke<SweepResult>('sweep_backtest', { req }),
+
+  getWatchlist: () => invoke<string[]>('get_watchlist'),
+
+  addWatch: (symbol: string) => invoke<string[]>('add_watch', { symbol }),
+
+  removeWatch: (symbol: string) => invoke<string[]>('remove_watch', { symbol }),
+
+  reorderWatch: (symbols: string[]) => invoke<string[]>('reorder_watch', { symbols }),
+
+  watchlistQuotes: () => invoke<WatchRow[]>('watchlist_quotes'),
+
+  listAlerts: () => invoke<Alert[]>('list_alerts'),
+
+  addAlert: (symbol: string, direction: 'above' | 'below', price: number) =>
+    invoke<Alert[]>('add_alert', { symbol, direction, price }),
+
+  removeAlert: (id: number) => invoke<Alert[]>('remove_alert', { id }),
+
+  checkAlerts: () => invoke<Alert[]>('check_alerts'),
+
+  loopStatus: () => invoke<LoopStatus>('loop_status'),
+
+  loopStart: (config: LoopConfig) => invoke<LoopStatus>('loop_start', { config }),
+
+  loopStop: () => invoke<LoopStatus>('loop_stop'),
+
+  loopLog: (limit = 40) => invoke<LoopDecision[]>('loop_log', { limit }),
+
+  getTechnicals: (symbol: string, days = 220) =>
+    invoke<Technicals>('get_technicals', { symbol, days }),
+
+  screenStrategies: (symbol: string, days = 730, splitPct = 70) =>
+    invoke<ScreenResult>('screen_strategies', { symbol, days, splitPct }),
+
   getUiState: () => invoke<UiState>('get_ui_state'),
 
   saveUiState: (state: UiState) => invoke<void>('save_ui_state', { req: state }),
@@ -345,6 +645,11 @@ export function apiError(err: unknown): string {
 // ---------------------------------------------------------------------------
 // Formatting helpers shared by the panes
 // ---------------------------------------------------------------------------
+
+/** Crypto pairs use a slash (`PAXG/USD`); everything else is an equity. */
+export function isCrypto(symbol: string): boolean {
+  return symbol.includes('/')
+}
 
 export function num(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null
