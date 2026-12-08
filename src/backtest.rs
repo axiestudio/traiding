@@ -43,15 +43,94 @@ pub enum Side {
     Sell,
 }
 
-/// One manual decision. `qty` is optional so the pane can ask for "all of it";
-/// the engine fills the requested size or rejects it, never guesses.
+/// What a manual decision does to the position.
+///
+/// `Open` with `Buy` goes long, `Open` with `Sell` goes short. `Close` unwinds
+/// the position it is opposite to: `Sell` sells a long, `Buy` covers a short.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Intent {
+    #[default]
+    Open,
+    Close,
+}
+
+/// One manual decision.
+///
+/// The size may be given four ways and the engine resolves it at the fill price,
+/// so the pane never has to compute equity in TypeScript:
+///
+/// | field | open | close |
+/// | --- | --- | --- |
+/// | `qty` | shares | shares |
+/// | `notional` | dollars of exposure | dollars of the position |
+/// | `percent` | percent of equity | percent of the position |
+/// | none | all the cash allows | the whole position |
+///
+/// `qty` wins over `notional`, which wins over `percent`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Execution {
     pub time: i64,
     pub side: Side,
     #[serde(default)]
+    pub intent: Intent,
+    #[serde(default)]
     pub qty: Option<f64>,
+    #[serde(default)]
+    pub notional: Option<f64>,
+    #[serde(default)]
+    pub percent: Option<f64>,
+}
+
+impl Execution {
+    /// The size this decision asks for, at a known fill price.
+    ///
+    /// `held` is the absolute size of the position the intent acts on, `equity`
+    /// is the account marked at the same price, and `cash` is what is free to
+    /// commit. Fractional shares are floored to four decimals, which is the
+    /// precision the desk prints.
+    fn resolved_qty(
+        &self,
+        price: f64,
+        held: f64,
+        equity: f64,
+        cash: f64,
+        fee_rate: f64,
+    ) -> f64 {
+        if price <= 0.0 {
+            return 0.0;
+        }
+        let raw = if let Some(qty) = self.qty {
+            qty
+        } else if let Some(notional) = self.notional {
+            notional / price
+        } else if let Some(percent) = self.percent {
+            let notional = match self.intent {
+                Intent::Open => equity * percent / 100.0,
+                Intent::Close => held * price * percent / 100.0,
+            };
+            notional / price
+        } else {
+            match self.intent {
+                Intent::Close => held,
+                Intent::Open => cash / (price * (1.0 + fee_rate)),
+            }
+        };
+        let capped = match self.intent {
+            Intent::Close => raw.min(held),
+            Intent::Open => raw,
+        };
+        floor_shares(capped)
+    }
+}
+
+/// Four decimal places, floored: a size never spends a cent the account lacks.
+fn floor_shares(qty: f64) -> f64 {
+    if !qty.is_finite() || qty <= 0.0 {
+        return 0.0;
+    }
+    (qty * 10_000.0).floor() / 10_000.0
 }
 
 #[derive(Deserialize)]
@@ -128,15 +207,28 @@ impl BacktestReq {
         if !slippage_bps.is_finite() || !(0.0..=200.0).contains(&slippage_bps) {
             return Err(bad_request("slippage must be between 0 and 200 basis points"));
         }
-        if self.mode == Mode::Manual
-            && let Some(bad) = self.executions.iter().find(|exec| {
-                exec.qty.is_some_and(|qty| !qty.is_finite() || qty <= 0.0)
-            })
-        {
-            return Err(bad_request(format!(
-                "quantity at {} must be greater than zero",
-                date(bad.time)
-            )));
+        if self.mode == Mode::Manual {
+            for exec in &self.executions {
+                let sizes = [
+                    ("quantity", exec.qty),
+                    ("notional", exec.notional),
+                    ("percent", exec.percent),
+                ];
+                for (label, value) in sizes {
+                    if value.is_some_and(|v| !v.is_finite() || v <= 0.0) {
+                        return Err(bad_request(format!(
+                            "{label} at {} must be greater than zero",
+                            date(exec.time)
+                        )));
+                    }
+                }
+                if exec.percent.is_some_and(|pct| pct > 100.0) {
+                    return Err(bad_request(format!(
+                        "percent at {} must be at most 100",
+                        date(exec.time)
+                    )));
+                }
+            }
         }
 
         let strategy = Strategy::parse(self.strategy.as_deref().unwrap_or("sma"));
@@ -230,13 +322,16 @@ pub struct OpenPosition {
 pub struct Decision {
     pub time: i64,
     pub side: Side,
+    /// Whether the decision opened/extended or closed/reduced the position.
+    #[serde(default)]
+    pub intent: Intent,
     pub qty: f64,
     pub price: f64,
     pub fee: f64,
     pub cash_after: f64,
     pub qty_after: f64,
     pub equity_after: f64,
-    /// Realised P/L on a sell, `None` on a buy. The pane prints it per row.
+    /// Realised P/L on a close, `None` on an open. The pane prints it per row.
     #[serde(default)]
     pub pnl: Option<f64>,
 }
@@ -343,8 +438,10 @@ struct Entry {
 
 struct Account {
     cash: f64,
+    /// Signed: positive is long, negative is short, zero is flat.
     qty: f64,
     entry: Option<Entry>,
+    short: Option<Entry>,
     fee_rate: f64,
     slip_rate: f64,
 }
@@ -355,6 +452,7 @@ impl Account {
             cash,
             qty: 0.0,
             entry: None,
+            short: None,
             fee_rate: (fee_bps / 10_000.0).clamp(0.0, 0.01),
             slip_rate: (slippage_bps / 10_000.0).clamp(0.0, 0.02),
         }
@@ -370,6 +468,27 @@ impl Account {
 
     fn equity(&self, at: f64) -> f64 {
         self.cash + self.qty * at
+    }
+
+    /// The open lot, signed so the pane prints a short as negative.
+    fn open_position(&self, at: f64) -> Option<OpenPosition> {
+        let (entry, is_short) = match (&self.entry, &self.short) {
+            (Some(entry), _) => (entry, false),
+            (_, Some(short)) => (short, true),
+            _ => return None,
+        };
+        let unrealized = if is_short {
+            entry.cost + self.qty * at
+        } else {
+            self.qty * at - entry.cost
+        };
+        Some(OpenPosition {
+            entry_time: entry.time,
+            entry_price: entry.price,
+            qty: self.qty,
+            current_price: at,
+            unrealized_pnl: unrealized,
+        })
     }
 
     /// Full-investment buy at `price` (already slipped). Returns false when the
@@ -495,6 +614,81 @@ impl Account {
         Some((fee, closed))
     }
 
+    /// Open or add to a short at `price` (already slipped). Cash-secured: the
+    /// proceeds land in cash, so the collateral is the cash the account already
+    /// holds and leverage never enters the replay.
+    fn open_short(&mut self, time: i64, price: f64, qty: f64) -> Option<(f64, f64)> {
+        if price <= 0.0 || qty <= 0.0 {
+            return None;
+        }
+        let notional = qty * price;
+        let fee = notional * self.fee_rate;
+        if notional + fee > self.cash + f64::EPSILON {
+            return None;
+        }
+        self.cash += notional - fee;
+        self.qty -= qty;
+        self.short = Some(match self.short.take() {
+            Some(mut entry) => {
+                let entry_qty = entry.qty;
+                entry.qty += qty;
+                entry.price = (entry.price * entry_qty + notional) / entry.qty;
+                entry.cost += notional + fee;
+                entry
+            }
+            None => Entry {
+                time,
+                price,
+                qty,
+                cost: notional + fee,
+            },
+        });
+        Some((fee, self.cash))
+    }
+
+    /// Cover `qty` units of the short, booking the realised part of the lot.
+    fn cover_short(&mut self, time: i64, price: f64, qty: f64) -> Option<(f64, ClosedTrade)> {
+        let held = -self.qty;
+        if price <= 0.0 || qty <= 0.0 || held <= 0.0 || qty > held + 1e-9 {
+            return None;
+        }
+        let qty = qty.min(held);
+        let entry = self.short.as_ref()?;
+        let share = qty / held;
+        let cost = entry.cost * share;
+        let entry_price = entry.price;
+        let entry_time = entry.time;
+        let notional = qty * price;
+        let fee = notional * self.fee_rate;
+        self.cash -= notional + fee;
+        self.qty += qty;
+
+        let pnl = cost - notional - fee;
+        let closed = ClosedTrade {
+            entry_time,
+            exit_time: time,
+            entry_price,
+            exit_price: price,
+            qty,
+            pnl,
+            return_pct: if cost > 0.0 { pnl / cost * 100.0 } else { 0.0 },
+            holding_days: holding_days(entry_time, time),
+        };
+
+        match self.short.as_mut() {
+            Some(rest) if -self.qty > 1e-9 => {
+                rest.cost -= cost;
+                rest.qty = -self.qty;
+            }
+            _ => {
+                self.short = None;
+                self.qty = 0.0;
+            }
+        }
+
+        Some((fee, closed))
+    }
+
     fn snapshot_equity(&self, price: f64) -> f64 {
         self.equity(price)
     }
@@ -574,13 +768,7 @@ fn simulate_auto(params: &Params, bars: &[Bar]) -> BacktestResult {
     }
 
     let final_equity = account.snapshot_equity(last_close);
-    let open_position = account.entry.as_ref().map(|entry| OpenPosition {
-        entry_time: entry.time,
-        entry_price: entry.price,
-        qty: account.qty,
-        current_price: last_close,
-        unrealized_pnl: account.qty * last_close - entry.cost,
-    });
+    let open_position = account.open_position(last_close);
 
     finish(
         params,
@@ -639,25 +827,49 @@ fn simulate_manual(params: &Params, bars: &[Bar]) -> BacktestResult {
     for (index, bar) in bars.iter().enumerate() {
         if let Some(list) = by_bar.get(&index) {
             for exec in list {
-                match exec.side {
-                    Side::Buy => {
-                        let price = account.fill_price(bar.close, Side::Buy);
-                        let qty = exec.qty.unwrap_or_else(|| {
-                            let affordable = account.cash / (price * (1.0 + account.fee_rate));
-                            affordable
-                        });
+                let held = account.qty.abs();
+                let equity = account.snapshot_equity(bar.close);
+                let price = account.fill_price(bar.close, exec.side);
+                // The position decides what a decision means, before any size is
+                // resolved, so a close with nothing to close is not "Too small".
+                let blocked = match (exec.intent, exec.side) {
+                    (Intent::Open, Side::Buy) if account.qty < 0.0 => Some("Short held"),
+                    (Intent::Open, Side::Sell) if account.qty > 0.0 => Some("Long held"),
+                    (Intent::Close, Side::Sell) if account.qty <= 0.0 => Some("Nothing long"),
+                    (Intent::Close, Side::Buy) if account.qty >= 0.0 => Some("Nothing short"),
+                    _ => None,
+                };
+                if let Some(reason) = blocked {
+                    rejections.push(Rejection {
+                        time: bar.time,
+                        side: exec.side,
+                        reason: reason.to_string(),
+                    });
+                    continue;
+                }
+                let qty = exec.resolved_qty(
+                    price,
+                    held,
+                    equity,
+                    account.cash,
+                    account.fee_rate,
+                );
+                if qty <= 0.0 {
+                    rejections.push(Rejection {
+                        time: bar.time,
+                        side: exec.side,
+                        reason: "Too small".to_string(),
+                    });
+                    continue;
+                }
+
+                match (exec.intent, exec.side) {
+                    (Intent::Open, Side::Buy) => {
                         match account.buy(bar.time, price, qty) {
-                            Some((fee, cash)) => decisions.push(Decision {
-                                time: bar.time,
-                                side: Side::Buy,
-                                qty,
-                                price,
-                                fee,
-                                cash_after: cash,
-                                qty_after: account.qty,
-                                equity_after: account.snapshot_equity(bar.close),
-                                pnl: None,
-                            }),
+                            Some((fee, _)) => decisions.push(priced(
+                                bar.time, Intent::Open, Side::Buy, qty, price, fee, &account,
+                                bar.close, None,
+                            )),
                             None => rejections.push(Rejection {
                                 time: bar.time,
                                 side: Side::Buy,
@@ -665,29 +877,50 @@ fn simulate_manual(params: &Params, bars: &[Bar]) -> BacktestResult {
                             }),
                         }
                     }
-                    Side::Sell => {
-                        let price = account.fill_price(bar.close, Side::Sell);
-                        let qty = exec.qty.unwrap_or(account.qty);
+                    (Intent::Open, Side::Sell) => {
+                        match account.open_short(bar.time, price, qty) {
+                            Some((fee, _)) => decisions.push(priced(
+                                bar.time, Intent::Open, Side::Sell, qty, price, fee, &account,
+                                bar.close, None,
+                            )),
+                            None => rejections.push(Rejection {
+                                time: bar.time,
+                                side: Side::Sell,
+                                reason: "Above cash".to_string(),
+                            }),
+                        }
+                    }
+                    (Intent::Close, Side::Sell) => {
                         match account.sell(bar.time, price, qty) {
                             Some((fee, trade)) => {
                                 let pnl = trade.pnl;
                                 closed.push(trade);
-                                decisions.push(Decision {
-                                    time: bar.time,
-                                    side: Side::Sell,
-                                    qty,
-                                    price,
-                                    fee,
-                                    cash_after: account.cash,
-                                    qty_after: account.qty,
-                                    equity_after: account.snapshot_equity(bar.close),
-                                    pnl: Some(pnl),
-                                });
+                                decisions.push(priced(
+                                    bar.time, Intent::Close, Side::Sell, qty, price, fee, &account,
+                                    bar.close, Some(pnl),
+                                ));
                             }
                             None => rejections.push(Rejection {
                                 time: bar.time,
                                 side: Side::Sell,
-                                reason: "Nothing held".to_string(),
+                                reason: "Above position".to_string(),
+                            }),
+                        }
+                    }
+                    (Intent::Close, Side::Buy) => {
+                        match account.cover_short(bar.time, price, qty) {
+                            Some((fee, trade)) => {
+                                let pnl = trade.pnl;
+                                closed.push(trade);
+                                decisions.push(priced(
+                                    bar.time, Intent::Close, Side::Buy, qty, price, fee, &account,
+                                    bar.close, Some(pnl),
+                                ));
+                            }
+                            None => rejections.push(Rejection {
+                                time: bar.time,
+                                side: Side::Buy,
+                                reason: "Above position".to_string(),
                             }),
                         }
                     }
@@ -695,7 +928,7 @@ fn simulate_manual(params: &Params, bars: &[Bar]) -> BacktestResult {
             }
         }
 
-        if account.qty > 0.0 {
+        if account.qty.abs() > 1e-9 {
             exposure_bars += 1;
         }
         curve.push(EquityPoint {
@@ -706,13 +939,7 @@ fn simulate_manual(params: &Params, bars: &[Bar]) -> BacktestResult {
     }
 
     let final_equity = account.snapshot_equity(last_close);
-    let open_position = account.entry.as_ref().map(|entry| OpenPosition {
-        entry_time: entry.time,
-        entry_price: entry.price,
-        qty: account.qty,
-        current_price: last_close,
-        unrealized_pnl: account.qty * last_close - entry.cost,
-    });
+    let open_position = account.open_position(last_close);
 
     finish(
         params,
@@ -726,6 +953,33 @@ fn simulate_manual(params: &Params, bars: &[Bar]) -> BacktestResult {
         rejections,
         exposure_bars,
     )
+}
+
+/// Snapshot a decision after the account has already moved.
+#[allow(clippy::too_many_arguments)]
+fn priced(
+    time: i64,
+    intent: Intent,
+    side: Side,
+    qty: f64,
+    price: f64,
+    fee: f64,
+    account: &Account,
+    at: f64,
+    pnl: Option<f64>,
+) -> Decision {
+    Decision {
+        time,
+        side,
+        intent,
+        qty,
+        price,
+        fee,
+        cash_after: account.cash,
+        qty_after: account.qty,
+        equity_after: account.snapshot_equity(at),
+        pnl,
+    }
 }
 
 fn benchmark_equity(initial_cash: f64, first_close: f64, close: f64) -> f64 {
@@ -1417,7 +1671,21 @@ mod tests {
     }
 
     fn exec(time: i64, side: Side, qty: Option<f64>) -> Execution {
-        Execution { time, side, qty }
+        Execution {
+            time,
+            side,
+            intent: Intent::Open,
+            qty,
+            notional: None,
+            percent: None,
+        }
+    }
+
+    fn exit(time: i64, side: Side, qty: Option<f64>) -> Execution {
+        Execution {
+            intent: Intent::Close,
+            ..exec(time, side, qty)
+        }
     }
 
     #[test]
@@ -1559,7 +1827,7 @@ mod tests {
         let bars = bar_series(&closes, &closes);
         let executions = vec![
             exec(bars[1].time, Side::Buy, Some(50.0)),
-            exec(bars[3].time, Side::Sell, Some(50.0)),
+            exit(bars[3].time, Side::Sell, Some(50.0)),
         ];
         let result = simulate_manual(&manual_params(1_000.0, executions), &bars);
 
@@ -1570,22 +1838,146 @@ mod tests {
         assert!(result.closed_trades[0].pnl < 0.0);
         assert!((result.final_equity - (1_000.0 - 50.0 * 3.0)).abs() < 1e-9);
         assert!(result.rejections.is_empty());
+        assert!(result.open_position.is_none());
     }
 
     #[test]
-    fn manual_rejects_selling_more_than_held() {
+    fn manual_closes_never_flip_past_flat() {
         let closes = [10.0, 10.0, 10.0];
         let bars = bar_series(&closes, &closes);
         let executions = vec![
             exec(bars[0].time, Side::Buy, Some(1.0)),
-            exec(bars[1].time, Side::Sell, Some(9.0)),
+            exit(bars[1].time, Side::Sell, Some(9.0)),
         ];
         let result = simulate_manual(&manual_params(1_000.0, executions), &bars);
 
+        assert_eq!(result.decisions.len(), 2);
+        assert_eq!(result.decisions[1].qty, 1.0);
+        assert_eq!(result.decisions[1].qty_after, 0.0);
+        assert!(result.open_position.is_none());
+        // A close with nothing left to close is a rejection, not a short.
+        let flat = vec![
+            exec(bars[0].time, Side::Buy, Some(1.0)),
+            exit(bars[1].time, Side::Sell, None),
+            exit(bars[2].time, Side::Sell, None),
+        ];
+        let again = simulate_manual(&manual_params(1_000.0, flat), &bars);
+        assert_eq!(again.rejections.len(), 1);
+        assert_eq!(again.rejections[0].reason, "Nothing long");
+        assert_eq!(again.decisions[1].qty_after, 0.0);
+    }
+
+    #[test]
+    fn manual_shorts_and_covers_at_the_close() {
+        let closes = [10.0, 8.0, 12.0];
+        let bars = bar_series(&closes, &closes);
+        let executions = vec![
+            exec(bars[0].time, Side::Sell, Some(50.0)),
+            exit(bars[1].time, Side::Buy, Some(50.0)),
+        ];
+        let result = simulate_manual(&manual_params(1_000.0, executions), &bars);
+
+        assert!(result.rejections.is_empty());
+        assert_eq!(result.decisions[0].intent, Intent::Open);
+        assert_eq!(result.decisions[1].intent, Intent::Close);
+        assert_eq!(result.decisions[0].qty_after, -50.0);
+        assert_eq!(result.decisions[1].qty_after, 0.0);
+        assert_eq!(result.metrics.trades, 1);
+        assert_eq!(result.metrics.wins, 1);
+        assert!((result.closed_trades[0].pnl - 100.0).abs() < 1e-9);
+        assert!((result.final_equity - 1_100.0).abs() < 1e-9);
+
+        // A short marked against a rising price is an unrealised loss.
+        let losing = vec![exec(bars[0].time, Side::Sell, Some(50.0))];
+        let open = simulate_manual(&manual_params(1_000.0, losing), &bars);
+        let position = open.open_position.expect("short stays open");
+        assert_eq!(position.qty, -50.0);
+        assert!(position.unrealized_pnl < 0.0);
+        assert!((open.final_equity - (1_000.0 - 50.0 * 2.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn manual_short_is_cash_secured() {
+        let closes = [10.0, 10.0];
+        let bars = bar_series(&closes, &closes);
+        let executions = vec![exec(bars[0].time, Side::Sell, Some(200.0))];
+        let result = simulate_manual(&manual_params(1_000.0, executions), &bars);
+
+        assert!(result.decisions.is_empty());
+        assert_eq!(result.rejections[0].reason, "Above cash");
+        assert!(result.open_position.is_none());
+    }
+
+    #[test]
+    fn manual_cannot_flip_without_closing_first() {
+        let closes = [10.0, 10.0, 10.0];
+        let bars = bar_series(&closes, &closes);
+        let long_then_short = vec![
+            exec(bars[0].time, Side::Buy, Some(10.0)),
+            exec(bars[1].time, Side::Sell, Some(5.0)),
+        ];
+        let result = simulate_manual(&manual_params(1_000.0, long_then_short), &bars);
         assert_eq!(result.decisions.len(), 1);
-        assert_eq!(result.rejections.len(), 1);
-        assert_eq!(result.rejections[0].reason, "Nothing held");
+        assert_eq!(result.rejections[0].reason, "Long held");
+        assert_eq!(result.decisions[0].qty_after, 10.0);
+
+        let short_then_long = vec![
+            exec(bars[0].time, Side::Sell, Some(10.0)),
+            exec(bars[1].time, Side::Buy, Some(5.0)),
+        ];
+        let result = simulate_manual(&manual_params(1_000.0, short_then_long), &bars);
+        assert_eq!(result.rejections[0].reason, "Short held");
+        assert_eq!(result.decisions[0].qty_after, -10.0);
+    }
+
+    #[test]
+    fn manual_sizes_from_notional_and_percent() {
+        let closes = [10.0, 10.0, 10.0];
+        let bars = bar_series(&closes, &closes);
+        let by_percent = Execution {
+            percent: Some(50.0),
+            ..exec(bars[0].time, Side::Buy, None)
+        };
+        let by_notional = Execution {
+            notional: Some(250.0),
+            ..exec(bars[1].time, Side::Buy, None)
+        };
+        let result = simulate_manual(
+            &manual_params(1_000.0, vec![by_percent, by_notional]),
+            &bars,
+        );
+
+        assert!(result.rejections.is_empty());
+        assert_eq!(result.decisions[0].qty, 50.0);
+        assert_eq!(result.decisions[1].qty, 25.0);
+        assert_eq!(result.decisions[1].qty_after, 75.0);
+        assert!((result.decisions[1].cash_after - 250.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn manual_close_percent_is_a_share_of_the_position() {
+        let closes = [10.0, 12.0, 14.0];
+        let bars = bar_series(&closes, &closes);
+        let partial = Execution {
+            percent: Some(40.0),
+            ..exit(bars[1].time, Side::Sell, None)
+        };
+        let executions = vec![exec(bars[0].time, Side::Buy, Some(100.0)), partial];
+        let result = simulate_manual(&manual_params(2_000.0, executions), &bars);
+
+        assert!(result.rejections.is_empty());
+        assert_eq!(result.decisions[1].qty, 40.0);
+        assert_eq!(result.decisions[1].qty_after, 60.0);
         assert!(result.open_position.is_some());
+        assert!((result.closed_trades[0].pnl - 40.0 * 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn floor_shares_never_rounds_a_size_up() {
+        assert_eq!(floor_shares(1.999_99), 1.9999);
+        assert_eq!(floor_shares(0.000_01), 0.0);
+        assert_eq!(floor_shares(-3.0), 0.0);
+        assert_eq!(floor_shares(f64::NAN), 0.0);
     }
 
     #[test]
@@ -1636,9 +2028,17 @@ mod tests {
     fn manual_is_deterministic() {
         let closes = [10.0, 12.0, 9.0, 15.0];
         let bars = bar_series(&closes, &closes);
+        let deterministic = vec![
+            exec(bars[0].time, Side::Sell, Some(20.0)),
+            exit(bars[2].time, Side::Buy, Some(20.0)),
+        ];
+        let short = simulate_manual(&manual_params(1_000.0, deterministic.clone()), &bars);
+        let again = simulate_manual(&manual_params(1_000.0, deterministic), &bars);
+        assert_eq!(short.final_equity.to_bits(), again.final_equity.to_bits());
+
         let executions = vec![
             exec(bars[0].time, Side::Buy, Some(20.0)),
-            exec(bars[2].time, Side::Sell, Some(20.0)),
+            exit(bars[2].time, Side::Sell, Some(20.0)),
         ];
         let first = simulate_manual(&manual_params(1_000.0, executions.clone()), &bars);
         let second = simulate_manual(&manual_params(1_000.0, executions), &bars);
@@ -1705,7 +2105,20 @@ mod tests {
         assert_eq!(req.executions.len(), 2);
         assert!(matches!(req.executions[0].side, Side::Buy));
         assert_eq!(req.executions[0].qty, Some(55.0));
+        assert_eq!(req.executions[0].intent, Intent::Open);
         assert_eq!(req.executions[1].qty, None);
+        assert_eq!(req.executions[1].intent, Intent::Open);
+
+        let sized: BacktestReq = serde_json::from_str(
+            r#"{"symbol":"AAPL","mode":"manual","days":365,"initialCash":10000,
+                "executions":[{"time":1732051200,"side":"sell","intent":"open","percent":50},
+                              {"time":1733433600,"side":"buy","intent":"close","notional":500}]}"#,
+        )
+        .expect("a short with percent sizing must deserialize");
+        assert_eq!(sized.executions[0].percent, Some(50.0));
+        assert_eq!(sized.executions[1].intent, Intent::Close);
+        assert_eq!(sized.executions[1].notional, Some(500.0));
+
         // The default windows apply even in manual mode.
         assert_eq!(req.fast.unwrap_or(20), 20);
     }
@@ -1759,7 +2172,10 @@ mod tests {
             executions: vec![Execution {
                 time: 1_700_000_000,
                 side: Side::Buy,
+                intent: Intent::Open,
                 qty: Some(0.0),
+                notional: None,
+                percent: None,
             }],
         };
         assert!(req.validate().is_err());

@@ -15,7 +15,8 @@ import { ChartLegend, PriceChart } from './PriceChart'
 import type { AlertLine } from './PriceChart'
 import { SymbolPicker } from './SymbolPicker'
 import { TechnicalsStrip } from './TechnicalsStrip'
-import { TvChart } from './TvChart'
+import { TvPane } from './TvPane'
+import type { TvPrefs } from '../tv/prefs'
 
 /** The five ranges the terminal has always offered. */
 export const RANGES = [
@@ -29,6 +30,15 @@ export const RANGES = [
 export type RangeId = (typeof RANGES)[number]['id']
 export type ChartEngine = 'lwc' | 'tv'
 
+/** Our range → the interval a TradingView widget starts on. */
+const TV_INTERVAL: Record<RangeId, string> = {
+  '1D': '5',
+  '1M': '60',
+  '6M': 'D',
+  '1Y': 'D',
+  '5Y': 'W',
+}
+
 interface ChartPanelProps {
   symbol: string
   range: RangeId
@@ -40,9 +50,11 @@ interface ChartPanelProps {
   error: string | null
   isLive: boolean
   chartEngine: ChartEngine
+  tvPrefs: TvPrefs
   onSymbolChange: (symbol: string) => void
   onRangeChange: (range: RangeId) => void
   onChartEngineChange: (engine: ChartEngine) => void
+  onTvPrefsChange: (prefs: TvPrefs) => void
   onOpenExternal: (url: string) => void
 }
 
@@ -57,9 +69,11 @@ export function ChartPanel({
   error,
   isLive,
   chartEngine,
+  tvPrefs,
   onSymbolChange,
   onRangeChange,
   onChartEngineChange,
+  onTvPrefsChange,
   onOpenExternal,
 }: ChartPanelProps) {
   const [hovered, setHovered] = useState<Bar | null>(null)
@@ -189,7 +203,14 @@ export function ChartPanel({
 
       <div className="chart-body">
         {chartEngine === 'tv' ? (
-          <TvChart symbol={symbol} onOpenExternal={onOpenExternal} />
+          <TvPane
+            symbol={symbol}
+            interval={TV_INTERVAL[range]}
+            prefs={tvPrefs}
+            onPrefsChange={onTvPrefsChange}
+            onSymbolChange={onSymbolChange}
+            onOpenExternal={onOpenExternal}
+          />
         ) : (
           <>
             <PriceChart

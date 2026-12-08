@@ -47,6 +47,11 @@ interface PriceChartProps {
   onHover?: (bar: Bar | null) => void
   /** Buy/sell pins, used by the manual replay. Sorted by time by the caller. */
   markers?: SeriesMarker<Time>[]
+  /**
+   * Keep only the last N bars on screen. The manual replay passes a window so a
+   * step rolls one candle in from the right instead of drifting the viewport.
+   */
+  windowBars?: number
   /** Overlay SMA 20 and SMA 50 on the price pane. */
   showMa?: boolean
   /** Alert thresholds for the current symbol, drawn as dashed price lines. */
@@ -98,7 +103,15 @@ function candleData(bars: Bar[]): CandlestickData<Time>[] {
   }))
 }
 
-export function PriceChart({ bars, resetKey, onHover, markers, showMa = false, alertLines }: PriceChartProps) {
+export function PriceChart({
+  bars,
+  resetKey,
+  onHover,
+  markers,
+  showMa = false,
+  alertLines,
+  windowBars,
+}: PriceChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const candleRef = useRef<ISeriesApi<'Candlestick'> | null>(null)
@@ -316,7 +329,14 @@ export function PriceChart({ bars, resetKey, onHover, markers, showMa = false, a
       resetRef.current = resetKey
       chart.timeScale().fitContent()
     }
-  }, [bars, resetKey])
+
+    // A replay pins a fixed window to the right edge, so every step visibly
+    // advances one candle and rewinding pulls it back.
+    if (windowBars && windowBars > 0) {
+      const from = bars.length - windowBars
+      chart.timeScale().setVisibleLogicalRange({ from, to: bars.length + 1 })
+    }
+  }, [bars, resetKey, windowBars])
 
   // Markers are pushed separately: they change per decision, never per render.
   useEffect(() => {

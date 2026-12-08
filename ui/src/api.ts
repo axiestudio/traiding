@@ -169,6 +169,10 @@ export interface UiState {
   chartEngine?: string | null
   /** `trade`, `backtest` or `agent` — the rail pane that was open. */
   railTab?: string | null
+  /** TradingView surface: the widget, its format and its option overrides. */
+  tvWidget?: string | null
+  tvFormat?: string | null
+  tvOptions?: Record<string, string> | null
 }
 
 export interface StorageStats {
@@ -219,10 +223,25 @@ export type BacktestMode = 'auto' | 'manual'
 export type TradeSide = 'buy' | 'sell'
 
 /** One manual replay decision. A missing `qty` means "all of it". */
+/** What a manual decision does to the position. */
+export type ExecutionIntent = 'open' | 'close'
+
+/**
+ * One manual decision. Size is resolved by the engine, never here: `qty` wins
+ * over `notional`, which wins over `percent`; none means all of it.
+ *
+ * `open` + `buy` goes long, `open` + `sell` goes short, `close` + `sell` sells a
+ * long and `close` + `buy` covers a short.
+ */
 export interface Execution {
   time: number
   side: TradeSide
+  /** Defaults to `open` on the Rust side. */
+  intent?: ExecutionIntent
   qty?: number | null
+  notional?: number | null
+  /** Percent of equity on an open, of the position on a close. */
+  percent?: number | null
 }
 
 export interface BacktestRequest {
@@ -462,13 +481,15 @@ export interface BacktestSummary {
 export interface Decision {
   time: number
   side: TradeSide
+  intent: ExecutionIntent
   qty: number
   price: number
   fee: number
   cashAfter: number
+  /** Signed: positive long, negative short, zero flat. */
   qtyAfter: number
   equityAfter: number
-  /** Realised P/L on a sell; absent on a buy. */
+  /** Realised P/L on a close; absent on an open. */
   pnl?: number | null
 }
 

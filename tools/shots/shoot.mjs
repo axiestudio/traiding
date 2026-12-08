@@ -110,7 +110,8 @@ async function cdp(url, width, height) {
         .filter((el) => { const r = el.getBoundingClientRect(); return r.width > 4 && r.height > 4 })[0];
       if (!hit) return null;
       hit.scrollIntoView({ block: 'center' });
-      hit.click();
+      // The real mouse event below is the click; calling hit.click() here too
+      // would fire every click twice.
       const r = hit.getBoundingClientRect();
       return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)];
     })()`

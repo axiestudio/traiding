@@ -31,6 +31,7 @@ import { ConnectDialog } from './components/ConnectDialog'
 import { LoopPanel } from './components/LoopPanel'
 import { OrderTicket } from './components/OrderTicket'
 import { Splitter } from './components/Splitter'
+import { DEFAULT_TV_PREFS, sanitizePrefs, type TvPrefs } from './tv/prefs'
 import { TopBar } from './components/TopBar'
 
 const OVERVIEW_INTERVAL_MS = 15_000
@@ -117,6 +118,7 @@ export function App() {
   const [chartError, setChartError] = useState<string | null>(null)
   const [blotterTab, setBlotterTab] = useState<BlotterTab>('positions')
   const [chartEngine, setChartEngine] = useState<ChartEngine>('lwc')
+  const [tvPrefs, setTvPrefs] = useState<TvPrefs>(DEFAULT_TV_PREFS)
   const [railTab, setRailTab] = useState<RailTab>('trade')
   const [feed, setFeed] = useState<FeedState>(FEED_OFF)
   const [railWidth, setRailWidth] = useState(DEFAULT_RAIL_WIDTH)
@@ -232,6 +234,13 @@ export function App() {
         if (prefs.range) setRange(prefs.range as RangeId)
         if (prefs.blotterTab) setBlotterTab(prefs.blotterTab as BlotterTab)
         if (prefs.chartEngine === 'tv') setChartEngine('tv')
+        setTvPrefs(
+          sanitizePrefs({
+            widget: prefs.tvWidget,
+            format: prefs.tvFormat,
+            values: prefs.tvOptions,
+          }),
+        )
         if (
           prefs.railTab === 'trade' ||
           prefs.railTab === 'backtest' ||
@@ -278,11 +287,32 @@ export function App() {
     if (!prefsReady) return
     const timer = window.setTimeout(() => {
       void api
-        .saveUiState({ symbol, range, blotterTab, railWidth, blotterHeight, chartEngine, railTab })
+        .saveUiState({
+          symbol,
+          range,
+          blotterTab,
+          railWidth,
+          blotterHeight,
+          chartEngine,
+          railTab,
+          tvWidget: tvPrefs.widget,
+          tvFormat: tvPrefs.format,
+          tvOptions: tvPrefs.values,
+        })
         .catch((err) => console.warn('preferences not saved:', apiError(err)))
     }, 500)
     return () => window.clearTimeout(timer)
-  }, [prefsReady, symbol, range, blotterTab, railWidth, blotterHeight, chartEngine, railTab])
+  }, [
+    prefsReady,
+    symbol,
+    range,
+    blotterTab,
+    railWidth,
+    blotterHeight,
+    chartEngine,
+    railTab,
+    tvPrefs,
+  ])
 
   // The webview never navigates to a third party; links go to the OS browser.
   const openExternal = useCallback((url: string) => {
@@ -627,9 +657,11 @@ export function App() {
             error={chartError}
             isLive={feed.market === 'live'}
             chartEngine={chartEngine}
+            tvPrefs={tvPrefs}
             onSymbolChange={setSymbol}
             onRangeChange={setRange}
             onChartEngineChange={setChartEngine}
+            onTvPrefsChange={setTvPrefs}
             onOpenExternal={openExternal}
           />
         </section>

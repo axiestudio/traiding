@@ -37,7 +37,7 @@ honest fills are the answer, not more knobs.
 
 - SMA crossover over daily closes; fast/slow windows, defaults 20/50.
 - Enter next open on a cross above, exit next open on a cross below.
-- Long-only, one position, fully invested, fractional shares.
+- Auto is long-only, one position, fully invested, fractional shares.
 - Modes are a request field, default `auto`, so existing callers keep working.
 
 ### Manual — human replay
@@ -45,12 +45,25 @@ honest fills are the answer, not more knobs.
 The engine never decides a trade; the user does, bar by bar.
 
 - The pane shows bars up to a cursor. The user can **Rewind** and **Forward** one
-  bar (or a page), always re-plotting only revealed bars.
-- At the cursor the user **Buys** or **Sells**, at that bar's **close** — the price
-  a human could have seen when deciding. Quantity and cash are derived and shown
-  before the click; a size override is allowed but clamped to cash / held.
-- A decision is recorded as `{ time, side, qty }`. Nothing is sent to Alpaca; this
-  is a paper study, not an order.
+  bar (or a page), or press **Play** to let the bars arrive, always re-plotting
+  only revealed bars in a fixed right-pinned window.
+- At the cursor the user goes **Long**, **Short** or **Close**, at that bar's
+  **close** — the price a human could have seen when deciding.
+- A decision carries an intent and one size, and the engine resolves the size at
+  the fill price so the pane never computes equity:
+
+  | size | open (`Long` / `Short`) | close (`Close`) |
+  | --- | --- | --- |
+  | `qty` | shares | shares |
+  | `notional` | dollars of exposure | dollars of the position |
+  | `percent` | percent of equity | percent of the position |
+  | none | all the cash allows | the whole position |
+
+- A short is **cash-secured**: proceeds land in cash, and the position can only be
+  opened when that cash covers the notional. No leverage, no margin calls.
+- Flips are two decisions. Opening against an open position is rejected with a
+  reason (`Long held`, `Short held`) rather than silently reversing.
+- Nothing is sent to Alpaca; this is a paper study, not an order.
 - Rewinding past a decision **does not delete it**; it greys out the trade markers
   after the cursor and the position/equity readouts return to that bar's state.
   Forward past the end of recorded decisions simply does nothing.
@@ -77,8 +90,9 @@ cursor and the decision list; it never computes equity.
   "feeBps": 0,
   "slippageBps": 0,
   "executions": [
-    { "time": 1732051200, "side": "buy", "qty": 55 },
-    { "time": 1733433600, "side": "sell", "qty": 55 }
+    { "time": 1732051200, "side": "buy", "intent": "open", "qty": 55 },
+    { "time": 1733433600, "side": "sell", "intent": "close", "percent": 50 },
+    { "time": 1734048000, "side": "sell", "intent": "open", "notional": 5000 }
   ]
 }
 ```
@@ -86,10 +100,13 @@ cursor and the decision list; it never computes equity.
 Auto keeps `fast` and `slow` and ignores `executions`. Manual requires at least one
 execution and rejects:
 
-- a `time` with no matching bar,
-- a `time` earlier than the previous execution,
-- a side that would breach cash or held quantity,
-- `qty` ≤ 0, or a non-finite value.
+- a `time` with no matching bar (`No bar`),
+- a `time` earlier than the previous execution (`Out of order`),
+- a size that would breach cash (`Above cash`) or the position (`Above position`),
+- a close with nothing on that side (`Nothing long`, `Nothing short`),
+- an open against an existing position (`Long held`, `Short held`),
+- a resolved size below one ten-thousandth of a share (`Too small`),
+- `qty` / `notional` / `percent` ≤ 0, non-finite, or a percent above 100.
 
 Rejections are returned, not swallowed: `rejections: [{ time, side, reason }]`.
 A run with zero valid executions returns metrics with zero trades rather than an
@@ -171,18 +188,24 @@ re-running anything).
    chart for the run's equity curve up to the cursor.
 3. Price chart of the revealed bars only, with buy/sell markers at decisions and
    the benchmark line faded.
-4. Position row: `Long 55 @ 181.20` or `Flat`, cash, equity, vs benchmark.
-5. `Buy` / `Sell` with a size field; disabled and explained when illegal.
+4. Book row, two columns: `Position` (`-10 sh`, signed), `Avg entry`, `P&L`,
+   `Cash`, `Equity`, `vs bench`.
+5. `Qty | Notional | Percent` sizing with one amount field, a `≈ 10 sh · $2,215`
+   preview at the cursor close, and `Long` / `Short` / `Close`.
 6. `Score` block appears only at the last bar: the metric grid, labelled `Score`.
-7. Decisions list: time, side, qty, price and realised P/L; click to jump. `Undo`
-   removes the last decision and re-prices the rest.
+7. Decisions list: date, `Long` / `Short` / `Sell` / `Cover`, qty and realised P/L;
+   click to jump. `Undo` removes the last decision and re-prices the rest.
+8. The starting cash defaults to the connected account's equity, with a one-click
+   `Use` beside the Alpaca value.
 
-Copy: `Auto`, `Manual`, `Back`, `Forward`, `Buy`, `Sell`, `Flat`, `Long`, `Score`,
-`Decision`, `Bar`, `Rejections`, `At close`, `Next open`.
+Copy: `Auto`, `Manual`, `Back`, `Play`, `Forward`, `Long`, `Short`, `Close`,
+`Flat`, `Cover`, `Qty`, `Notional`, `Percent`, `Avg entry`, `vs bench`, `Score`,
+`Undo`, `Reset`, `Alpaca`, `Use`.
 
-Keyboard: `←` / `→` step a bar, `Shift+←` / `Shift+→` a page (20 bars), `B` buy,
-`S` sell, `R` reset to the first bar. Shortcuts act on the focused pane only, and
-never on a typing field.
+Keyboard: `←` / `→` step a bar, `Shift+←` / `Shift+→` a page (20 bars), `Home` /
+`End` jump to the ends, `Space` plays, `B` long, `S` short, `C` close, `R` reset,
+`Backspace` / `Cmd+Z` undo. Shortcuts act on the focused pane only, never on a
+typing field.
 
 ## Acceptance
 
@@ -192,8 +215,8 @@ never on a typing field.
    the same final equity, and the difference is explained by open-vs-close fills.
 4. Rewinding to bar 10 shows exactly the equity the run had at bar 10 (replay is a
    fold, not a truncation of the final number).
-5. Selling more than held produces a rejection row and leaves the position
-   unchanged.
+5. Closing more than held never flips the position: the fill clamps to the open
+   size and the position ends flat, and closing with nothing open is a rejection.
 6. Two identical manual requests return byte-identical results.
 7. The score block is absent before the last bar and present at it.
 8. `Refresh` after a manual run keeps the decisions and the cursor.
@@ -202,7 +225,8 @@ never on a typing field.
 
 ## Non-goals
 
-- Intraday bars, shorting, leverage, multi-symbol portfolio.
+- Intraday bars, leverage, margin interest, borrow fees, multi-symbol portfolio.
+  Auto stays long-only; a manual short is cash-secured.
 - Optimisation, walk-forward, Monte Carlo.
 - Commission tiers beyond a flat basis-point fee.
 - Sending replay decisions to Alpaca (that is the paper-trading ticket).

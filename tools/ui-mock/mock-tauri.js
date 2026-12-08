@@ -348,6 +348,211 @@
         openPosition: null,
       }
     },
+    /**
+     * Manual replay, mirrored for screenshots.
+     *
+     * Same contract as src/backtest.rs: close fill, intent open/close, size from
+     * qty | notional | percent | all, cash-secured short. Kept small on purpose —
+     * it exists so a capture shows real accounts, not so it can be trusted.
+     */
+    replay_backtest: (args) => {
+      const req = args?.req ?? {}
+      const initial = req.initialCash ?? 10000
+      const feeRate = (req.feeBps ?? 0) / 10000
+      const slipRate = (req.slippageBps ?? 0) / 10000
+      const floor4 = (value) => Math.floor(value * 10000) / 10000
+      const fill = (price, side) => (side === 'buy' ? price * (1 + slipRate) : price * (1 - slipRate))
+
+      let cash = initial
+      let qty = 0
+      let lot = null // { time, price, qty, cost } where cost is the entry basis
+      let exposureBars = 0
+      const decisions = []
+      const rejections = []
+      const closed = []
+      const curve = []
+
+      const byTime = new Map()
+      for (const exec of req.executions ?? []) {
+        const list = byTime.get(exec.time) ?? []
+        list.push(exec)
+        byTime.set(exec.time, list)
+      }
+
+      const equityAt = (at) => cash + qty * at
+      const push = (bar, side, intent, size, price, fee, pnl) => {
+        decisions.push({
+          time: bar.time,
+          side,
+          intent,
+          qty: size,
+          price,
+          fee,
+          cashAfter: cash,
+          qtyAfter: qty,
+          equityAfter: equityAt(bar.close),
+          pnl,
+        })
+      }
+
+      for (const bar of bars) {
+        for (const exec of byTime.get(bar.time) ?? []) {
+          const intent = exec.intent ?? 'open'
+          const side = exec.side
+          const held = Math.abs(qty)
+          const equity = equityAt(bar.close)
+          const price = fill(bar.close, side)
+          const blocked =
+            intent === 'open' && side === 'buy' && qty < 0
+              ? 'Short held'
+              : intent === 'open' && side === 'sell' && qty > 0
+                ? 'Long held'
+                : intent === 'close' && side === 'sell' && qty <= 0
+                  ? 'Nothing long'
+                  : intent === 'close' && side === 'buy' && qty >= 0
+                    ? 'Nothing short'
+                    : null
+          if (blocked) {
+            rejections.push({ time: bar.time, side, reason: blocked })
+            continue
+          }
+
+          let want
+          if (exec.qty) want = exec.qty
+          else if (exec.notional) want = exec.notional / price
+          else if (exec.percent)
+            want =
+              intent === 'open'
+                ? (equity * exec.percent) / 100 / price
+                : (held * exec.percent) / 100
+          else want = intent === 'close' ? held : cash / (price * (1 + feeRate))
+          const size = floor4(intent === 'close' ? Math.min(want, held) : want)
+          if (size <= 0) {
+            rejections.push({ time: bar.time, side, reason: 'Too small' })
+            continue
+          }
+
+          const notional = size * price
+          const fee = notional * feeRate
+          if (intent === 'open' && notional + fee > cash + 1e-9) {
+            rejections.push({ time: bar.time, side, reason: 'Above cash' })
+            continue
+          }
+
+          if (intent === 'open') {
+            cash += side === 'buy' ? -(notional + fee) : notional - fee
+            qty += side === 'buy' ? size : -size
+            const sameSide = lot && Math.sign(lot.qty) === Math.sign(qty)
+            lot = sameSide
+              ? {
+                  time: lot.time,
+                  price: (lot.price * Math.abs(lot.qty) + notional) / Math.abs(qty),
+                  qty,
+                  cost: lot.cost + notional + fee,
+                }
+              : { time: bar.time, price, qty, cost: notional + fee }
+            push(bar, side, intent, size, price, fee, null)
+            continue
+          }
+
+          const share = size / held
+          const entry = lot ?? { time: bar.time, price, cost: 0 }
+          const cost = entry.cost * share
+          const pnl = side === 'sell' ? notional - fee - cost : cost - notional - fee
+          cash += side === 'sell' ? notional - fee : -(notional + fee)
+          qty += side === 'sell' ? -size : size
+          lot = qty === 0 ? null : { ...entry, qty, cost: entry.cost - cost }
+          closed.push({
+            entryTime: entry.time,
+            exitTime: bar.time,
+            entryPrice: entry.price,
+            exitPrice: price,
+            qty: size,
+            pnl,
+            returnPct: cost > 0 ? (pnl / cost) * 100 : 0,
+            holdingDays: Math.round((bar.time - entry.time) / 86400),
+          })
+          push(bar, side, intent, size, price, fee, pnl)
+        }
+
+        if (Math.abs(qty) > 1e-9) exposureBars += 1
+        curve.push({
+          time: bar.time,
+          equity: equityAt(bar.close),
+          benchmark: initial * (bar.close / bars[0].close),
+        })
+      }
+
+      const final = curve[curve.length - 1]?.equity ?? initial
+      let peak = initial
+      let maxDrawdownPct = 0
+      let drawdownDays = 0
+      let run = 0
+      for (const point of curve) {
+        peak = Math.max(peak, point.equity)
+        const dd = peak > 0 ? ((point.equity - peak) / peak) * 100 : 0
+        maxDrawdownPct = Math.min(maxDrawdownPct, dd)
+        run = dd < -1e-9 ? run + 1 : 0
+        drawdownDays = Math.max(drawdownDays, run)
+      }
+      const wins = closed.filter((trade) => trade.pnl > 0)
+      const losses = closed.filter((trade) => trade.pnl < 0)
+      const gross = (rows) => rows.reduce((sum, trade) => sum + Math.abs(trade.pnl), 0)
+      const last = bars[bars.length - 1]
+      return {
+        mode: 'manual',
+        symbol: req.symbol ?? 'AAPL',
+        strategy: 'Manual replay',
+        start: new Date(bars[0].time * 1000).toISOString().slice(0, 10),
+        end: new Date(last.time * 1000).toISOString().slice(0, 10),
+        days: req.days ?? 365,
+        initialCash: initial,
+        finalEquity: final,
+        metrics: {
+          totalReturnPct: (final / initial - 1) * 100,
+          benchmarkReturnPct: (last.close / bars[0].close - 1) * 100,
+          alphaPct: (final / initial - last.close / bars[0].close) * 100,
+          cagrPct: (Math.pow(final / initial, 365 / Math.max(1, curve.length - 1)) - 1) * 100,
+          maxDrawdownPct,
+          drawdownDays,
+          sharpe: 0.94,
+          sortino: 1.32,
+          calmar: maxDrawdownPct === 0 ? 0 : (final / initial - 1) * 100 / Math.abs(maxDrawdownPct),
+          winRatePct: closed.length ? (wins.length / closed.length) * 100 : 0,
+          profitFactor: losses.length ? gross(wins) / gross(losses) : 0,
+          avgWinPct: wins.length ? wins.reduce((s, t) => s + t.returnPct, 0) / wins.length : 0,
+          avgLossPct: losses.length ? losses.reduce((s, t) => s + t.returnPct, 0) / losses.length : 0,
+          expectancyPct: 0,
+          exposurePct: bars.length ? (exposureBars / bars.length) * 100 : 0,
+          longestWinStreak: 1,
+          longestLossStreak: 0,
+          trades: closed.length,
+          wins: wins.length,
+          losses: losses.length,
+          avgHoldDays: 0,
+          bestTradePct: 0,
+          worstTradePct: 0,
+        },
+        equityCurve: curve,
+        closedTrades: closed,
+        openPosition:
+          lot && Math.abs(qty) > 1e-9
+            ? {
+                entryTime: lot.time,
+                entryPrice: lot.price,
+                qty,
+                currentPrice: last.close,
+                unrealizedPnl:
+                  qty > 0 ? qty * last.close - lot.cost : lot.cost + qty * last.close,
+              }
+            : null,
+        decisions,
+        rejections,
+        manualVsBenchmarkPct: (final / initial - last.close / bars[0].close) * 100,
+        drawdownCurve: [],
+        monthlyReturns: [],
+      }
+    },
     'plugin:event|listen': (args) => {
       const id = Math.floor(Math.random() * 1_000_000)
       const send = (payload) => {

@@ -224,7 +224,14 @@ export function installMockTauri(): void {
     slow?: number
     initialCash?: number
     strategy?: string
-    executions?: { time: number; side: 'buy' | 'sell'; qty?: number | null }[]
+    executions?: {
+      time: number
+      side: 'buy' | 'sell'
+      intent?: 'open' | 'close'
+      qty?: number | null
+      notional?: number | null
+      percent?: number | null
+    }[]
   }) {
     const strategyLabels: Record<string, string> = {
       sma: 'SMA crossover',
@@ -238,54 +245,120 @@ export function installMockTauri(): void {
     const executions = req.executions ?? []
     let cash = initial
     let qty = 0
+    // The open lot: entry basis in cash terms, so a short's cost is its proceeds.
+    type Lot = { time: number; price: number; qty: number; cost: number }
+    let lot: Lot | null = null
+    /** Read through a call so control-flow narrowing keeps the lot's real type. */
+    const readLot = (): Lot | null => lot
 
     const decisions: Record<string, unknown>[] = []
     const closedTrades: Record<string, unknown>[] = []
-    const byTime = new Map(executions.map((exec, index) => [exec.time, index]))
+    const rejections: { time: number; side: string; reason: string }[] = []
+    const byTime = new Map<number, typeof executions>()
+    for (const exec of executions) {
+      const list = byTime.get(exec.time) ?? []
+      list.push(exec)
+      byTime.set(exec.time, list)
+    }
+    const floor4 = (value: number) => Math.floor(value * 10_000) / 10_000
 
     const points = bars.map((bar, index) => {
-      const execIndex = byTime.get(bar.time)
-      if (execIndex !== undefined && manual) {
-        const exec = executions[execIndex]
-        if (exec.side === 'buy') {
-          const size = Math.min(exec.qty ?? cash / bar.close, cash / bar.close)
-          cash -= size * bar.close
-          qty += size
+      if (manual) {
+        for (const exec of byTime.get(bar.time) ?? []) {
+          const intent = exec.intent ?? 'open'
+          const side = exec.side
+          const held = Math.abs(qty)
+          const equity = cash + qty * bar.close
+          const blocked =
+            intent === 'open' && side === 'buy' && qty < 0
+              ? 'Short held'
+              : intent === 'open' && side === 'sell' && qty > 0
+                ? 'Long held'
+                : intent === 'close' && side === 'sell' && qty <= 0
+                  ? 'Nothing long'
+                  : intent === 'close' && side === 'buy' && qty >= 0
+                    ? 'Nothing short'
+                    : null
+          if (blocked) {
+            rejections.push({ time: bar.time, side, reason: blocked })
+            continue
+          }
 
-          decisions.push({
-            time: bar.time,
-            side: 'buy',
-            qty: Number(size.toFixed(2)),
-            price: bar.close,
-            fee: 0,
-            cashAfter: Number(cash.toFixed(2)),
-            qtyAfter: Number(qty.toFixed(2)),
-            equityAfter: Number((cash + qty * bar.close).toFixed(2)),
-          })
-        } else if (qty > 0) {
-          const size = Math.min(exec.qty ?? qty, qty)
-          cash += size * bar.close
-          qty -= size
+          let want: number
+          if (exec.qty) want = exec.qty
+          else if (exec.notional) want = exec.notional / bar.close
+          else if (exec.percent)
+            want =
+              intent === 'open'
+                ? (equity * exec.percent) / 100 / bar.close
+                : (held * exec.percent) / 100
+          else want = intent === 'close' ? held : cash / bar.close
+          const size = floor4(intent === 'close' ? Math.min(want, held) : want)
+          if (size <= 0) {
+            rejections.push({ time: bar.time, side, reason: 'Too small' })
+            continue
+          }
+          const notional = size * bar.close
+          if (intent === 'open' && notional > cash + 1e-9) {
+            rejections.push({ time: bar.time, side, reason: 'Above cash' })
+            continue
+          }
+
+          if (intent === 'open') {
+            cash += side === 'buy' ? -notional : notional
+            qty += side === 'buy' ? size : -size
+            lot =
+              lot && Math.sign(lot.qty) === Math.sign(qty)
+                ? {
+                    time: lot.time,
+                    price: (lot.price * Math.abs(lot.qty) + notional) / Math.abs(qty),
+                    qty,
+                    cost: lot.cost + notional,
+                  }
+                : { time: bar.time, price: bar.close, qty, cost: notional }
+            decisions.push({
+              time: bar.time,
+              side,
+              intent,
+              qty: size,
+              price: bar.close,
+              fee: 0,
+              cashAfter: Number(cash.toFixed(2)),
+              qtyAfter: Number(qty.toFixed(4)),
+              equityAfter: Number((cash + qty * bar.close).toFixed(2)),
+              pnl: null,
+            })
+            continue
+          }
+
+          const share = size / held
+          const entry = readLot() ?? { time: bar.time, price: bar.close, qty: 0, cost: 0 }
+          const cost = entry.cost * share
+          const pnl = side === 'sell' ? notional - cost : cost - notional
+          cash += side === 'sell' ? notional : -notional
+          qty += side === 'sell' ? -size : size
           closedTrades.push({
-            entryTime: bar.time - 12 * 86_400,
+            entryTime: entry.time,
             exitTime: bar.time,
-            entryPrice: Number((bar.close - 4).toFixed(2)),
+            entryPrice: entry.price,
             exitPrice: bar.close,
-            qty: Number(size.toFixed(2)),
-            pnl: Number((size * 4).toFixed(2)),
-            returnPct: 2.1,
-            holdingDays: 12,
+            qty: size,
+            pnl: Number(pnl.toFixed(2)),
+            returnPct: cost > 0 ? Number(((pnl / cost) * 100).toFixed(2)) : 0,
+            holdingDays: Math.round((bar.time - entry.time) / 86_400),
           })
+          lot = qty === 0 ? null : { ...entry, qty, cost: entry.cost - cost }
           decisions.push({
             time: bar.time,
-            side: 'sell',
-            qty: Number(size.toFixed(2)),
+            side,
+            intent,
+            qty: size,
             price: bar.close,
             fee: 0,
             cashAfter: Number(cash.toFixed(2)),
-            qtyAfter: Number(qty.toFixed(2)),
+            qtyAfter: Number(qty.toFixed(4)),
             equityAfter: Number((cash + qty * bar.close).toFixed(2)),
-            pnl: Number((size * 4).toFixed(2)),
+            pnl: Number(pnl.toFixed(2)),
           })
         }
       }
@@ -305,7 +378,9 @@ export function installMockTauri(): void {
     const trades = manual
       ? closedTrades.length
       : 5
-    const wins = manual ? closedTrades.length : 4
+    const wins = manual
+      ? closedTrades.filter((trade) => Number(trade.pnl) > 0).length
+      : 4
     const autoTrades = manual
       ? closedTrades
       : bars.slice(-8, -3).map((bar, index) => ({
@@ -382,17 +457,20 @@ export function installMockTauri(): void {
       equityCurve: points,
       closedTrades: autoTrades,
       openPosition:
-        manual && qty > 0
+        manual && readLot() && Math.abs(qty) > 1e-9
           ? {
-              entryTime: bars[bars.length - 40].time,
-              entryPrice: Number((last.close - 2).toFixed(2)),
-              qty: Number(qty.toFixed(2)),
+              entryTime: readLot()!.time,
+              entryPrice: readLot()!.price,
+              qty: Number(qty.toFixed(4)),
               currentPrice: last.close,
-              unrealizedPnl: Number((qty * 2).toFixed(2)),
+              unrealizedPnl:
+                qty > 0
+                  ? qty * last.close - readLot()!.cost
+                  : readLot()!.cost + qty * last.close,
             }
           : null,
       decisions,
-      rejections: [],
+      rejections,
       manualVsBenchmarkPct: Number((totalReturn - benchmark).toFixed(2)),
       drawdownCurve,
       monthlyReturns,

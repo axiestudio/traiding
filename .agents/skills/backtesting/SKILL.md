@@ -27,10 +27,16 @@ ui/src/components/  BacktestPanel (auto) + ReplayPanel (manual)
 3. **Costs are charged both sides.** `feeBps` on entry notional and on exit
    notional. Slippage is applied to the fill price, adversarially: buys fill
    higher, sells fill lower.
-4. **Long-only, one position at a time, fully invested.** Fractional shares.
-   Investing cash is `cash * (1 - feeRate)` at the fill price.
+4. **Auto is long-only, one position at a time, fully invested.** Fractional
+   shares. Investing cash is `cash * (1 - feeRate)` at the fill price. Manual may
+   hold a **cash-secured short**: opening credits the proceeds, so the notional
+   must be covered by cash, and equity stays `cash + qty * price` with a signed
+   `qty`. No leverage, no margin interest, no borrow fee.
 5. **Benchmark is buy & hold from the first close**, same starting cash, no costs.
 6. **Partial liquidations are allowed in Manual only.** Auto stays all-in/all-out.
+7. **Sizes are resolved by the engine, never the UI.** A manual decision carries
+   `qty`, `notional`, `percent` or none (all), resolved at the fill price, floored
+   to four decimals. Percent means equity on an open and the position on a close.
 
 ## Auto mode
 
@@ -99,18 +105,32 @@ command.
 
 The user is the signal. The engine never decides.
 
-- **Input**: an ordered list of executions `{ time, side, qty | notional }` — each
-  one happens at that bar's **close**, which is the price the user could see at the
-  moment of the decision. Manual is a replay of decisions made *after* the bar
-  closed, so close-fill is honest here; it would not be for a signal.
+- **Input**: an ordered list of executions
+  `{ time, side, intent, qty | notional | percent }`. Each happens at that bar's
+  **close** — the price the user could see at the moment of the decision. Manual
+  is a replay of decisions made *after* the bar closed, so close-fill is honest
+  here; it would not be for a signal.
+- **Intent** is what the decision does to the position, not a UI hint:
+
+  | intent + side | opens | closes |
+  | --- | --- | --- |
+  | `open` + `buy` | long | — |
+  | `open` + `sell` | short | — |
+  | `close` + `sell` | — | long |
+  | `close` + `buy` | — | short |
+
+  A flip is two decisions. An open against an existing position is rejected
+  (`Long held`, `Short held`) so the engine never silently reverses.
 - **Order**: executions must be non-decreasing in `time` and must match an existing
-  bar. Reject with a short sentence otherwise.
-- **Rules**: cannot sell more than held, cannot buy more than cash allows (fee
-  included). Rejected executions are returned in `rejections[]`, never silently
-  dropped, so the UI can mark the bar.
+  bar (`No bar`, `Out of order`).
+- **Rules**: `Above cash` when the notional plus fee exceeds cash; `Above position`
+  when a close cannot be filled; `Nothing long` / `Nothing short` when a close has
+  nothing to close; `Too small` under 0.0001 shares. A close request larger than
+  the position clamps to the position, so it can never flip the sign. Rejected
+  executions go to `rejections[]`, never silently dropped.
 - **Result**: the same `BacktestResult` shape, with `mode: "manual"`, plus
-  `decisions[]` (one entry per execution: time, side, qty, price, fee, cash after,
-  position after) so the UI can rewind without recomputing.
+  `decisions[]` (time, side, intent, qty, price, fee, cash after, signed position
+  after, equity after, realised P/L) so the UI can rewind without recomputing.
 
 The UI owns the *stepping* (which bars are visible, cursor position). The engine
 owns the *accounting*. Never compute equity in TypeScript.
@@ -159,14 +179,17 @@ A storage failure warns and never loses the result on screen.
 2. Flat market ⇒ zero trades, zero drawdown, zero return.
 3. A round trip books one win, and `maxDrawdownPct < 0`.
 4. Fees reduce final equity and never change the trade count.
-5. Manual: selling more than held is a rejection, not a negative position.
+5. Manual: closing the whole position never leaves a negative one, and closing a
+   flat book is a rejection. A short open beyond cash is `Above cash`.
 6. Manual: two identical requests produce identical results.
 7. Metrics: a hand-built 3-bar curve yields the exact Sharpe/drawdown asserted.
 
 ## Known limitations — say them out loud
 
 - Daily bars only; no intraday.
-- No shorting, no leverage, no multi-symbol portfolio.
+- No leverage, no margin interest, no borrow fee; a manual short is cash-secured.
+- Auto is long-only; shorts exist in Manual only.
+- No multi-symbol portfolio.
 - Fill model is open/close plus fees; no partial fills, no queue position.
 - Percentages come from daily closes, so an intraday 20 % wick never marks drawdown
   (Alpaca bars give high/low — a future improvement may mark to low).

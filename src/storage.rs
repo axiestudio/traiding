@@ -7,6 +7,7 @@
 //! Writes are intentionally best-effort at call sites: a locked or full disk
 //! must not stop the terminal from showing live market data.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -156,6 +157,15 @@ pub struct UiState {
     /// Which right-rail pane was open, so a relaunch does not jump to Trade.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rail_tab: Option<String>,
+    /// Which TradingView widget the research surface shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tv_widget: Option<String>,
+    /// `auto`, `component` or `frame`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tv_format: Option<String>,
+    /// Widget option overrides, kept flat so a new knob needs no migration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tv_options: Option<HashMap<String, String>>,
 }
 
 impl Default for UiState {
@@ -168,6 +178,9 @@ impl Default for UiState {
             blotter_height: None,
             chart_engine: None,
             rail_tab: None,
+            tv_widget: None,
+            tv_format: None,
+            tv_options: None,
         }
     }
 }
@@ -219,6 +232,40 @@ impl UiState {
         {
             self.rail_tab = None;
         }
+
+        // The widget id is an opaque slug; only the shape is checked here, since
+        // the catalogue that knows the real ids lives in the UI.
+        self.tv_widget = self.tv_widget.filter(|id| {
+            !id.is_empty()
+                && id.len() <= 48
+                && id
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric() || character == '-')
+        });
+
+        self.tv_format = match self.tv_format.as_deref() {
+            Some("component") => Some("component".to_string()),
+            Some("frame") => Some("frame".to_string()),
+            _ => None,
+        };
+
+        self.tv_options = self.tv_options.map(|options| {
+            options
+                .into_iter()
+                .filter(|(key, value)| {
+                    !key.is_empty()
+                        && key.len() <= 60
+                        && value.len() <= 200
+                        && key.chars().all(|character| {
+                            character.is_ascii_alphanumeric()
+                                || character == '-'
+                                || character == '_'
+                        })
+                        && !value.chars().any(char::is_control)
+                })
+                .take(24)
+                .collect()
+        });
 
         self.rail_width = self
             .rail_width
@@ -930,6 +977,43 @@ mod tests {
             value.get("blotter_tab").is_none(),
             "ui_state fields are camelCase in IPC and on disk"
         );
+    }
+
+    #[test]
+    fn ui_state_keeps_only_a_sane_tradingview_surface() {
+        let mut options = HashMap::new();
+        options.insert("theme".to_string(), "light".to_string());
+        options.insert("style".to_string(), "1".to_string());
+        options.insert("bad key".to_string(), "x".to_string());
+        options.insert("symbol".to_string(), "NASDAQ:AAPL".to_string());
+        options.insert("control".to_string(), "a\u{7}b".to_string());
+
+        let state = UiState {
+            tv_widget: Some("advanced-chart".to_string()),
+            tv_format: Some("nonsense".to_string()),
+            tv_options: Some(options),
+            ..UiState::default()
+        }
+        .sanitized();
+
+        assert_eq!(state.tv_widget.as_deref(), Some("advanced-chart"));
+        assert_eq!(state.tv_format, None, "an unknown format falls back to auto");
+
+        let kept = state.tv_options.expect("options survive");
+        assert_eq!(kept.get("theme").map(String::as_str), Some("light"));
+        assert_eq!(kept.get("symbol").map(String::as_str), Some("NASDAQ:AAPL"));
+        assert!(!kept.contains_key("bad key"), "keys are attribute-shaped");
+        assert!(!kept.contains_key("control"), "control characters never persist");
+    }
+
+    #[test]
+    fn ui_state_rejects_a_widget_id_it_could_not_show() {
+        let state = UiState {
+            tv_widget: Some("../../etc/passwd".to_string()),
+            ..UiState::default()
+        }
+        .sanitized();
+        assert_eq!(state.tv_widget, None);
     }
 
     #[test]

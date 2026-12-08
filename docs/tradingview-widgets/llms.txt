@@ -1,0 +1,180 @@
+# TradingView Widgets
+
+> Official documentation for TradingView widgets: free, embeddable financial widgets such as charts, tickers, heatmaps, screeners, and economic calendars with built-in market data. Every page below is available as Markdown at the linked `.md` URL.
+> See [docs_map.md](https://www.tradingview.com/widget-docs/docs_map.md) for a version that also lists each page's headings.
+> Last updated: 2026-11-13 15:44:51 UTC
+
+TradingView widgets come in two formats:
+
+- **Web Component**: a `<script type="module">` tag and a custom element whose name starts with `tv-`, configured with HTML attributes.
+- **iframe**: a `<script>` tag that injects an iframe, configured with a JSON object inside the script tag.
+
+Pages with "Legacy" in the title describe iframe widgets that have a newer Web Component version. Existing legacy embeds keep working.
+Widget data is provided by TradingView, so you do not need your own data source.
+
+## Documentation
+
+- [Get started](https://www.tradingview.com/widget-docs/getting-started.md): Learn what financial widgets are, how they work, and where to start. Explore available markets and customization options for TradingView widgets.
+- [What's new](https://www.tradingview.com/widget-docs/whats-new.md): Track the latest TradingView widget releases, including new Web Component widgets, theme builder updates, and migration guidance.
+- [Widget formats](https://www.tradingview.com/widget-docs/widget-formats.md): Understand the differences between TradingView iframe widgets and new Web Component widgets, their pros and cons, and how to identify each type from labels and embed code.
+- [Widgets theme builder](https://www.tradingview.com/widget-docs/theme-builder.md): Widgets theme builder is a standalone web application designed to help you customize the appearance of TradingView Web Component-based widgets
+- [Solutions](https://www.tradingview.com/widget-docs/solutions.md): Build pages with multiple widgets in one interface. Combine charts, tapes, and more for stock, crypto, and forex analysis.
+- [Build with AI](https://www.tradingview.com/widget-docs/build-with-ai.md): Use the TradingView Widgets documentation with AI assistants and LLM-based tools. Get the docs as Markdown, llms.txt, and a docs map.
+- [Accessibility](https://www.tradingview.com/widget-docs/accessibility.md): Learn about the accessibility standards and best practices we adhere to ensure seamless widget performance on your website.
+
+## Widgets
+
+- [Widgets](https://www.tradingview.com/widget-docs/widgets.md): Get an overview of TradingView widgets: compare features and see what you can customize and embed to enhance your website.
+
+### Charts
+
+- [Charts](https://www.tradingview.com/widget-docs/widgets/charts.md): Discover the Chart widgets with the latest financial data. Find the best configuration to fit your website and user experience.
+- [Advanced Real-Time Chart](https://www.tradingview.com/widget-docs/widgets/charts/advanced-chart.md): Web Component widget. Here's a free and powerful chart for you to easily embed in any website. Make it yours with a ton of different customization options.
+- [Legacy Advanced Real-Time Chart](https://www.tradingview.com/widget-docs/widgets/charts/legacy-advanced-chart.md): iframe widget. Here's a free and powerful chart for you to easily embed in any website. Make it yours with a ton of different customization options.
+  - [Demos](https://www.tradingview.com/widget-docs/widgets/charts/legacy-advanced-chart/demos.md): Explore Advanced Chart widget options. Pick the best setup and enhance your platform with the latest market data.
+    - [Analytics platform](https://www.tradingview.com/widget-docs/widgets/charts/legacy-advanced-chart/demos/analytics-platform.md): Preview how the Advanced Chart widget will be displayed on your site in the Analytics platform mode. Get ready-to-use HTML or React code with market data built in.
+    - [Basic area chart](https://www.tradingview.com/widget-docs/widgets/charts/legacy-advanced-chart/demos/basic-area-chart.md): Preview how the Advanced Chart widget will be displayed on your site in the Basic area chart mode. Get ready-to-use HTML or React code with market data built in.
+    - [Technical analysis](https://www.tradingview.com/widget-docs/widgets/charts/legacy-advanced-chart/demos/technical-analysis.md): Preview how the Advanced Chart widget will be displayed on your site in the Technical analysis mode. Get ready-to-use HTML or React code with market data built in.
+    - [Watchlist](https://www.tradingview.com/widget-docs/widgets/charts/legacy-advanced-chart/demos/watchlist.md): Preview how the Advanced Chart widget will be displayed on your site in the Watchlist mode. Get ready-to-use HTML or React code with market data built in.
+- [Symbol Overview](https://www.tradingview.com/widget-docs/widgets/charts/symbol-overview.md): iframe widget. Embed the latest quotes, plus a simple chart of a simple, single stock. A great in-depth option for any web or mobile-geared landing pages.
+  - [Indices overview](https://www.tradingview.com/widget-docs/widgets/charts/symbol-overview/demos/indices-overview.md): Preview how the Symbol Overview widget will be displayed on your site in the Indices overview mode. Get ready-to-use HTML or React code with market data built in.
+  - [Vertical chart](https://www.tradingview.com/widget-docs/widgets/charts/symbol-overview/demos/vertical-chart.md): Preview how the Symbol Overview widget will be displayed on your site in the Vertical chart mode. Get ready-to-use HTML or React code with market data built in.
+  - [Technical analysis chart](https://www.tradingview.com/widget-docs/widgets/charts/symbol-overview/demos/technical-chart.md): Preview how the Symbol Overview widget will be displayed on your site in the Technical analysis chart mode. Get ready-to-use HTML or React code with market data built in.
+  - [Comparison chart](https://www.tradingview.com/widget-docs/widgets/charts/symbol-overview/demos/compare.md): Preview how the Symbol Overview widget will be displayed on your site in the Comparison chart mode. Get ready-to-use HTML or React code with market data built in.
+- [Mini Chart](https://www.tradingview.com/widget-docs/widgets/charts/mini-chart.md): Web Component widget. This little one lets you see a symbol's price and change percentages, alongside an even more stripped-back chart view.
+  - [Gallery](https://www.tradingview.com/widget-docs/widgets/charts/mini-chart/gallery.md): Explore Mini Chart widget options. Pick the best setup and enhance your platform with the latest market data.
+- [Legacy Mini Chart](https://www.tradingview.com/widget-docs/widgets/charts/legacy-mini-chart.md): iframe widget. This little one lets you see a symbol's price and change percentages, alongside an even more stripped-back chart view.
+  - [Compact Yearly Forex](https://www.tradingview.com/widget-docs/widgets/charts/legacy-mini-chart/demos/compact-yearly-forex.md): Preview how the Mini Chart widget will be displayed on your site in the Compact yearly forex mode. Get ready-to-use HTML or React code with market data built in.
+  - [Daily Crypto](https://www.tradingview.com/widget-docs/widgets/charts/legacy-mini-chart/demos/daily-crypto.md): Preview how the Legacy Mini Chart widget will be displayed on your site in the Daily crypto mode. Get ready-to-use HTML or React code with market data built in.
+  - [Monthly Crypto](https://www.tradingview.com/widget-docs/widgets/charts/legacy-mini-chart/demos/monthly-crypto.md): Preview how the Legacy Mini Chart widget will be displayed on your site in the Monthly Crypto mode. Get ready-to-use HTML or React code with market data built in.
+  - [Yearly Forex](https://www.tradingview.com/widget-docs/widgets/charts/legacy-mini-chart/demos/yearly-forex.md): Preview how the Legacy Mini Chart widget will be displayed on your site in the Yearly Forex mode. Get ready-to-use HTML or React code with market data built in.
+- [Seasonal Chart](https://www.tradingview.com/widget-docs/widgets/charts/seasonal-chart.md): Web Component widget. Multi-year seasonal pattern chart overlaying yearly price performance.
+
+### Watchlists
+
+- [Watchlists](https://www.tradingview.com/widget-docs/widgets/watchlists.md): Discover the watchlist widgets with the latest financial data. Find the best configuration to fit your website and user experience.
+- [Market Summary](https://www.tradingview.com/widget-docs/widgets/watchlists/market-summary.md): Web Component widget. Why settle for just numbers? This watchlist visualizes multiple symbols at once. Create custom tabs for specific assets or let the widget automatically display the day's hottest and coldest movers.
+- [Legacy Market Overview](https://www.tradingview.com/widget-docs/widgets/watchlists/legacy-market-overview.md): iframe widget. Built for when you need to take a macro look at the markets. This widget works particularly well on homepages.
+  - [Stocks](https://www.tradingview.com/widget-docs/widgets/watchlists/legacy-market-overview/demos/stock.md): Preview how the Market Overview widget will be displayed on your site in the Stocks mode. Get ready-to-use HTML or React code with market data built in.
+  - [Indices](https://www.tradingview.com/widget-docs/widgets/watchlists/legacy-market-overview/demos/indices.md): Preview how the Market Overview widget will be displayed on your site in the Indices mode. Get ready-to-use HTML or React code with market data built in.
+  - [Forex](https://www.tradingview.com/widget-docs/widgets/watchlists/legacy-market-overview/demos/forex.md): Preview how the Market Overview widget will be displayed on your site in the Forex mode. Get ready-to-use HTML or React code with market data built in.
+  - [Cryptocurrencies](https://www.tradingview.com/widget-docs/widgets/watchlists/legacy-market-overview/demos/crypto.md): Preview how the Market Overview widget will be displayed on your site in the Cryptocurrencies mode. Get ready-to-use HTML or React code with market data built in.
+- [Market Overview](https://www.tradingview.com/widget-docs/widgets/watchlists/market-overview.md): Web Component widget. Built for when you need to take a macro look at the markets. This widget works particularly well on homepages.
+- [Legacy Stock Market](https://www.tradingview.com/widget-docs/widgets/watchlists/legacy-stock-market.md): iframe widget. See the top five gaining, losing, and most active stocks for the day. It updates based on current market activity – so you'll always see the most relevant stocks.
+  - [Brazil stocks overview](https://www.tradingview.com/widget-docs/widgets/watchlists/legacy-stock-market/demos/brazil-exchange.md): Preview how the Stock Market widget will be displayed on your site in the Brazil stocks mode. Get ready-to-use HTML or React code with market data built in.
+  - [Customized widget](https://www.tradingview.com/widget-docs/widgets/watchlists/legacy-stock-market/demos/customized-stock-widget.md): Preview how the Stock Market widget will be displayed on your site in the Customized mode. Get ready-to-use HTML or React code with market data built in.
+  - [Hot lists](https://www.tradingview.com/widget-docs/widgets/watchlists/legacy-stock-market/demos/no-chart.md): Preview how the Stock Market widget will be displayed on your site in the Hot lists mode. Get ready-to-use HTML or React code with market data built in.
+- [Legacy Market Data](https://www.tradingview.com/widget-docs/widgets/watchlists/legacy-market-quotes.md): iframe widget. Grab an overview of global markets performance, including change values, Open, High, Low, and Close values for selected financial instruments.
+  - [Stocks](https://www.tradingview.com/widget-docs/widgets/watchlists/legacy-market-quotes/demos/stock.md): Preview how the Market Data widget will be displayed on your site in the Stocks mode. Get ready-to-use HTML or React code with market data built in.
+  - [Indices](https://www.tradingview.com/widget-docs/widgets/watchlists/legacy-market-quotes/demos/indices.md): Preview how the Market Data widget will be displayed on your site in the Indices mode. Get ready-to-use HTML or React code with market data built in.
+  - [Futures](https://www.tradingview.com/widget-docs/widgets/watchlists/legacy-market-quotes/demos/futures.md): Preview how the Market Data widget will be displayed on your site in the Futures mode. Get ready-to-use HTML or React code with market data built in.
+  - [Forex](https://www.tradingview.com/widget-docs/widgets/watchlists/legacy-market-quotes/demos/forex.md): Preview how the Market Data widget will be displayed on your site in the Forex mode. Get ready-to-use HTML or React code with market data built in.
+  - [Cryptocurrencies](https://www.tradingview.com/widget-docs/widgets/watchlists/legacy-market-quotes/demos/crypto.md): Preview how the Market Data widget will be displayed on your site in the Cryptocurrencies mode. Get ready-to-use HTML or React code with market data built in.
+- [Market Data](https://www.tradingview.com/widget-docs/widgets/watchlists/market-data.md): Web Component widget. Grab an overview of global markets performance, including change values, Open, High, Low, and Close values for selected financial instruments.
+- [World Market Summary](https://www.tradingview.com/widget-docs/widgets/watchlists/world-market-summary.md): Web Component widget. Track the world's major markets at a glance. Switch between an interactive world map and a ranked list to compare the performance of each country's primary index.
+
+### Tickers
+
+- [Tickers](https://www.tradingview.com/widget-docs/widgets/tickers.md): Discover the ticker widgets with the latest financial data. Find the best configuration to fit your website and user experience.
+- [Ticker Tape](https://www.tradingview.com/widget-docs/widgets/tickers/ticker-tape.md): Web Component widget. Go all vintage Wall Street with our scrolling ticker tape (now with added charts). Embed this stock exchange-style running ticker in just a few clicks. Power suit and expensive watch, not required.
+  - [Gallery](https://www.tradingview.com/widget-docs/widgets/tickers/ticker-tape/gallery.md): Explore Ticker Tape widget options. Pick the best setup and enhance your platform with the latest market data.
+- [Legacy Ticker Tape](https://www.tradingview.com/widget-docs/widgets/tickers/legacy-ticker-tape.md): iframe widget. Go all vintage Wall Street with our scrolling ticker tape. Embed this stock exchange-style running ticker in just a few clicks. Power suit and expensive watch, not required.
+  - [Compact layout](https://www.tradingview.com/widget-docs/widgets/tickers/legacy-ticker-tape/demos/compact.md): Preview how the Legacy Ticker Tape widget will be displayed on your site in the Compact layout mode. Get ready-to-use HTML or React code with market data built in.
+  - [Regular layout](https://www.tradingview.com/widget-docs/widgets/tickers/legacy-ticker-tape/demos/regular.md): Preview how the Legacy Ticker Tape widget will be displayed on your site in the Regular layout mode. Get ready-to-use HTML or React code with market data built in.
+- [Ticker Tag](https://www.tradingview.com/widget-docs/widgets/tickers/ticker-tag.md): Web Component widget. Add live market context to your content without taking up space. This compact inline 'pill' displays a symbol's logo and daily change, expanding into a detailed chart pop-up on hover.
+- [Legacy Single Ticker](https://www.tradingview.com/widget-docs/widgets/tickers/legacy-single-ticker.md): iframe widget. See the price and change percentage of your preferred symbol. Nothing else.
+- [Single Ticker](https://www.tradingview.com/widget-docs/widgets/tickers/single-ticker.md): Web Component widget. See the price and change percentage of your preferred symbol. Nothing else.
+- [Legacy Ticker](https://www.tradingview.com/widget-docs/widgets/tickers/legacy-ticker.md): iframe widget. Grab a horizontal glance at important instrument stats. You can display up to 15 different symbols with their latest price, plus daily change.
+- [Tickers](https://www.tradingview.com/widget-docs/widgets/tickers/tickers.md): Web Component widget. Grab a glance at important instrument stats, now in your choice of horizontal or vertical orientation. Display multiple symbols with their latest price, plus daily change.
+
+### Heatmaps
+
+- [Heatmaps](https://www.tradingview.com/widget-docs/widgets/heatmaps.md): Discover the heatmap widgets with the latest financial data. Find the best configuration to fit your website and user experience.
+- [Heatmap](https://www.tradingview.com/widget-docs/widgets/heatmaps/heatmap.md): Web Component widget. Get a macro view of stocks, crypto coins or ETFs. Segment by sector, asset class or market cap, and color by performance.
+- [Legacy Stock Heatmap](https://www.tradingview.com/widget-docs/widgets/heatmaps/legacy-stock-heatmap.md): iframe widget. This widget shows off a macro view on global stocks. Perfect for segmenting by sector, country or market cap.
+  - [Relative volume](https://www.tradingview.com/widget-docs/widgets/heatmaps/legacy-stock-heatmap/demos/relative-volume.md): Preview how the Stock Heatmap widget will be displayed on your site in the Relative volume mode. Get ready-to-use HTML or React code with market data built in.
+  - [YTD index performances](https://www.tradingview.com/widget-docs/widgets/heatmaps/legacy-stock-heatmap/demos/ytd-performance.md): Preview how the Stock Heatmap widget will be displayed on your site in the YTD index performances mode. Get ready-to-use HTML or React code with market data built in.
+- [Legacy Crypto Coins Heatmap](https://www.tradingview.com/widget-docs/widgets/heatmaps/legacy-crypto-heatmap.md): iframe widget. This widget gives you a birds-eye view of crypto. Segment by type of coin, market cap, recent performance and more.
+- [Forex Table](https://www.tradingview.com/widget-docs/widgets/heatmaps/forex-table.md): Web Component widget. Display real-time quotes of selected currencies in comparison to other major currencies. Switch between cross-rates and heatmap presets to spot strong and weak currencies at a glance.
+- [Legacy Forex Cross Rates](https://www.tradingview.com/widget-docs/widgets/heatmaps/legacy-forex-cross-rates.md): iframe widget. This one allows you to display real-time quotes of selected currencies in comparison to other major currencies.
+- [Legacy ETF Heatmap](https://www.tradingview.com/widget-docs/widgets/heatmaps/legacy-etf-heatmap.md): iframe widget. Our ETF Heatmap widget provides a comprehensive view of exchange-traded funds. Easily filter by performance, dividend yield, volume, country, and more.
+- [Legacy Forex Heatmap](https://www.tradingview.com/widget-docs/widgets/heatmaps/legacy-forex-heatmap.md): iframe widget. Show off a snapshot of currency market action. This widget lets you spot strong and weak currencies and see how they compare to each other, all in real-time.
+
+### Screeners
+
+- [Screeners](https://www.tradingview.com/widget-docs/widgets/screeners.md): Discover the screener widgets with the latest financial data. Find the best configuration to fit your website and user experience.
+- [Legacy Screener](https://www.tradingview.com/widget-docs/widgets/screeners/legacy-screener.md): iframe widget. Separate the wheat from the chaff with this embeddable Screener – handy for sorting symbols both by fundamental and technical indicators.
+  - [Stock](https://www.tradingview.com/widget-docs/widgets/screeners/legacy-screener/demos/stock.md): Preview how the Screener widget will be displayed on your site in the Stock mode. Get ready-to-use HTML or React code with market data built in.
+  - [Forex](https://www.tradingview.com/widget-docs/widgets/screeners/legacy-screener/demos/forex.md): Preview how the Screener widget will be displayed on your site in the Forex mode. Get ready-to-use HTML or React code with market data built in.
+  - [Crypto pairs](https://www.tradingview.com/widget-docs/widgets/screeners/legacy-screener/demos/crypto-pairs.md): Preview how the Screener widget will be displayed on your site in the Crypto pairs mode. Get ready-to-use HTML or React code with market data built in.
+- [Screener](https://www.tradingview.com/widget-docs/widgets/screeners/screener.md): Web Component widget. Separate the wheat from the chaff with this embeddable Screener – handy for sorting symbols both by fundamental and technical indicators.
+- [Legacy Cryptocurrency Market](https://www.tradingview.com/widget-docs/widgets/screeners/legacy-crypto-mkt-screener.md): iframe widget. This widget displays crypto assets and then sorts them by their market capitalization.
+
+### Symbol Details
+
+- [Symbol Details](https://www.tradingview.com/widget-docs/widgets/symbol-details.md): Discover the symbol details widgets with the latest financial data. Find the best configuration to fit your website and user experience.
+- [Symbol Info](https://www.tradingview.com/widget-docs/widgets/symbol-details/symbol-info.md): iframe widget. Scan key symbol info in an easy-to-read format. Company financials and quotes are also available at a glance.
+- [Legacy Technical Analysis](https://www.tradingview.com/widget-docs/widgets/symbol-details/legacy-technical-analysis.md): iframe widget. See what the technical analysis says about a given symbol with our display ratings, made for easy viewing.
+  - [Demos](https://www.tradingview.com/widget-docs/widgets/symbol-details/legacy-technical-analysis/demos.md): Explore Technical Analysis widget options. Pick the best setup and enhance your platform with the latest market data.
+    - [Multiple gauges](https://www.tradingview.com/widget-docs/widgets/symbol-details/legacy-technical-analysis/demos/multiple.md): Preview how the Technical Analysis widget will be displayed on your site in the Multiple gauges mode. Get ready-to-use HTML or React code with market data built in.
+    - [Single gauge](https://www.tradingview.com/widget-docs/widgets/symbol-details/legacy-technical-analysis/demos/single.md): Preview how the Technical Analysis widget will be displayed on your site in the Single gauge mode. Get ready-to-use HTML or React code with market data built in.
+- [Technical Analysis](https://www.tradingview.com/widget-docs/widgets/symbol-details/technical-analysis.md): Web Component widget. See what the technical analysis says about a given symbol with our display ratings, made for easy viewing.
+- [Fundamental Data](https://www.tradingview.com/widget-docs/widgets/symbol-details/fundamental-data.md): iframe widget. Kick the tires on the fundamentals with this deep dive into how a company is doing beyond simply its stock price.
+- [Company Profile](https://www.tradingview.com/widget-docs/widgets/symbol-details/company-profile.md): Web Component widget. This handy little widget shows a company description along with key categories - sector & industry.
+- [Legacy Company Profile](https://www.tradingview.com/widget-docs/widgets/symbol-details/legacy-company-profile.md): iframe widget. This handy little widget shows a company description along with key categories - sector & industry.
+
+### News
+
+- [News](https://www.tradingview.com/widget-docs/widgets/news.md): Discover the news widgets with the latest financial data. Find the best configuration to fit your website and user experience.
+- [News Feed](https://www.tradingview.com/widget-docs/widgets/news/news-feed.md): Web Component widget. Help your audience keep track of what's happening in the markets with TradingView's Top Stories – designed to be read in 20 seconds or less. Show stories for every market, a single market, or one symbol.
+- [Legacy Top Stories](https://www.tradingview.com/widget-docs/widgets/news/legacy-top-stories.md): iframe widget. Help your audience keep track of what's happening in the crypto and stock markets with our daily news briefs – designed to be read in 20 seconds or less.
+
+### Calendars
+
+- [Calendars](https://www.tradingview.com/widget-docs/widgets/calendars.md): Discover the calendar widgets with the latest financial data. Find the best configuration to fit your website and user experience.
+- [Economic Calendar](https://www.tradingview.com/widget-docs/widgets/calendars/economic-calendar.md): Web Component widget. Keep an eye on key upcoming economic events, announcements, and news. Plus, set up filters in a few clicks, selecting for event importance and affected currencies.
+- [Legacy Economic Calendar](https://www.tradingview.com/widget-docs/widgets/calendars/legacy-economic-calendar.md): iframe widget. Keep an eye on key upcoming economic events, announcements, and news. Plus, set up filters in a few clicks, selecting for event importance and affected currencies.
+
+### Economics
+
+- [Economics](https://www.tradingview.com/widget-docs/widgets/economics.md): Discover the Economics widgets with the latest financial data. Find the best configuration to fit your website and user experience.
+- [Economic Map](https://www.tradingview.com/widget-docs/widgets/economics/economic-map.md): Web Component widget. Take a geographical approach to macroeconomics. This interactive map colour-codes countries based on key economic metrics, giving you a visual breakdown of global or regional performance.
+
+## Tutorials
+
+- [Tutorials](https://www.tradingview.com/widget-docs/tutorials.md): Learn how to easily embed market data on your website. See how to build pages with multiple widgets and customize their size.
+
+### Iframe
+
+- [Build a page](https://www.tradingview.com/widget-docs/tutorials/iframe/build-page.md): Learn step-by-step how to configure TradingView widgets with multi-asset data and build a single page for market analysis.
+  - [Getting started](https://www.tradingview.com/widget-docs/tutorials/iframe/build-page/getting-started.md): Use simple HTML and CSS structures to integrate financial widgets. See the complete starter code you need to display financial data on your website.
+  - [Widget integration](https://www.tradingview.com/widget-docs/tutorials/iframe/build-page/widget-integration.md): Step-by-step instructions for embedding widget code. Seamlessly match widgets to your site design and create in-depth asset overviews.
+  - [Dynamic symbols](https://www.tradingview.com/widget-docs/tutorials/iframe/build-page/dynamic-symbols.md): Learn how to change widgets' tickers using custom parameters, JavaScript, and URL parameters.
+  - [Navigation](https://www.tradingview.com/widget-docs/tutorials/iframe/build-page/navigation.md): Learn how to redirect users from the Legacy Ticker Tape widget to your page using JavaScript. Customize navigation to fit your platform.
+  - [Conclusion](https://www.tradingview.com/widget-docs/tutorials/iframe/build-page/conclusion.md): A summary of what you've learned about widget integration to enhance your platform. See a tutorial recap and the final version of your financial widget page.
+- [Configure lazy loading](https://www.tradingview.com/widget-docs/tutorials/iframe/lazy-loading.md): Learn how to boost page performance by lazy loading TradingView widgets. Follow simple steps to define the element in JavaScript, HTML, and load the script.
+- [Set widget size](https://www.tradingview.com/widget-docs/tutorials/iframe/set-widget-size.md): Learn how to adjust your widget using container size or fixed height and width. Find the best option for your web page to ensure the best performance.
+
+### Web components
+
+- [Set up widget](https://www.tradingview.com/widget-docs/tutorials/web-components/configuring.md): Discover the preview widgets with the latest financial data. Find the best configuration to fit your website and user experience.
+- [Manage layout and size](https://www.tradingview.com/widget-docs/tutorials/web-components/layout-and-sizing.md): Discover the preview widgets with the latest financial data. Find the best configuration to fit your website and user experience.
+- [Set styles and themes](https://www.tradingview.com/widget-docs/tutorials/web-components/styling-and-themes.md): Discover the preview widgets with the latest financial data. Find the best configuration to fit your website and user experience.
+- [Customize links](https://www.tradingview.com/widget-docs/tutorials/web-components/custom-links.md): Learn how to redirect symbol links in TradingView widgets to your own pages using URL templates, global settings, or JavaScript event handlers.
+
+## Available markets
+
+- [Available markets](https://www.tradingview.com/widget-docs/markets.md): Access market data from North America, Europe, MEA, Mexico and South America, Asia/Pacific, and global markets with TradingView financial widgets.
+- [North America](https://www.tradingview.com/widget-docs/markets/north-america.md): Power your financial widgets with data from top North American exchanges like Nasdaq, NYSE, Cboe, etc. Explore data providers and available data types.
+- [Europe](https://www.tradingview.com/widget-docs/markets/europe.md): Get data for your financial widgets from leading European exchanges like EUREX, SIX, and others. Explore available data providers and types.
+- [Middle East / Africa](https://www.tradingview.com/widget-docs/markets/mea.md): Get market data for your widgets from leading Middle Eastern and African exchanges like ADX, EGX, KSE, etc. Check the data providers and assets available.
+- [Mexico and South America](https://www.tradingview.com/widget-docs/markets/mexico-south-america.md): Access market data from major Mexican and South American exchanges like B3, BIVA, BVC via TradingView widgets. Find available data providers and types.
+- [Asia / Pacific](https://www.tradingview.com/widget-docs/markets/asia-pacific.md): Display data from top Asia-Pacific exchanges like ASX, BSE, and HSI in financial widgets. Explore available data providers and types to enhance your platform.
+- [Worldwide](https://www.tradingview.com/widget-docs/markets/worldwide.md): Explore data providers for currencies and CFDs, as well as a range of cryptocurrency exchanges to power your financial widgets.
+
+## Frequently asked questions
+
+- [General](https://www.tradingview.com/widget-docs/faq/general.md): Find answers to the most commonly asked questions about how financial widgets work, how to configure them, and their compatibility.
+- [Data](https://www.tradingview.com/widget-docs/faq/data.md): Get answers about how TradingView widgets use market data, which symbols are supported, and more.
+- [Languages](https://www.tradingview.com/widget-docs/faq/languages.md): See the complete list of languages you can use with our widgets to embed into your website.
+- [Adding many widgets](https://www.tradingview.com/widget-docs/faq/many-widgets.md): Learn how to add multiple widgets and adjust their values using a frontend query string or backend HTML templates.
