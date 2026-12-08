@@ -283,6 +283,8 @@ export interface OpenPosition {
 export interface Metrics {
   totalReturnPct: number
   benchmarkReturnPct: number
+  /** Total return minus the benchmark's: what the strategy earned. */
+  alphaPct: number
   cagrPct: number
   maxDrawdownPct: number
   drawdownDays: number

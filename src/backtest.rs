@@ -271,6 +271,9 @@ pub struct Rejection {
 pub struct Metrics {
     pub total_return_pct: f64,
     pub benchmark_return_pct: f64,
+    /// Total return minus the benchmark's: the part the strategy earned.
+    #[serde(default)]
+    pub alpha_pct: f64,
     pub cagr_pct: f64,
     pub max_drawdown_pct: f64,
     pub drawdown_days: i64,
@@ -856,6 +859,7 @@ fn compute_metrics(
         / initial_cash
         - 1.0)
         * 100.0;
+    metrics.alpha_pct = metrics.total_return_pct - metrics.benchmark_return_pct;
 
     let elapsed_days = ((curve[curve.len() - 1].time - curve[0].time) as f64 / SECONDS_PER_DAY)
         .max(1.0);
@@ -1781,6 +1785,15 @@ mod tests {
         }
         assert!(rows.iter().all(|row| row.trades > 0));
         assert!(rows.len() <= 12, "the list is capped");
+    }
+
+    #[test]
+    fn alpha_is_the_gap_over_buy_and_hold() {
+        let closes = [10.0, 11.0, 12.0, 11.0, 13.0, 15.0, 14.0, 16.0];
+        let bars = bar_series(&closes, &closes);
+        let result = simulate_auto(&auto_params(2, 3, 10_000.0, 0.0), &bars);
+        let m = &result.metrics;
+        assert!((m.alpha_pct - (m.total_return_pct - m.benchmark_return_pct)).abs() < 1e-9);
     }
 }
 

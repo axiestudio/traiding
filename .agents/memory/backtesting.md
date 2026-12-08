@@ -11,7 +11,7 @@ Contract: [`.agents/skills/backtesting`](../skills/backtesting/SKILL.md).
 | Storage | existing `backtests` table, `params_json` carries `mode` + `executions` |
 | Auto fill | signal on close `i`, fill at open `i+1` |
 | Manual fill | user decision at close `t` |
-| Metrics | `Metrics` struct, 20 fields, one definition each |
+| Metrics | `Metrics` struct, one definition each; `alphaPct` = return minus benchmark |
 
 ## Why the modes differ on fill price
 

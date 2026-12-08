@@ -357,6 +357,7 @@ export function installMockTauri(): void {
       metrics: {
         totalReturnPct: Number(totalReturn.toFixed(2)),
         benchmarkReturnPct: Number(benchmark.toFixed(2)),
+        alphaPct: Number((totalReturn - benchmark).toFixed(2)),
         cagrPct: Number((totalReturn * 1.1).toFixed(2)),
         maxDrawdownPct: Number(Math.min(0, ...drawdownCurve.map((d) => d.pct)).toFixed(2)),
         drawdownDays: 41,
@@ -429,6 +430,7 @@ export function installMockTauri(): void {
     return {
       totalReturnPct: 0,
       benchmarkReturnPct: 0,
+      alphaPct: 0,
       cagrPct: 0,
       maxDrawdownPct: 0,
       drawdownDays: 0,

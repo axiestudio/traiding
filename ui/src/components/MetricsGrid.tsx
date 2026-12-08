@@ -35,6 +35,7 @@ export function MetricsGrid({ metrics, finalEquity, title }: MetricsGridProps) {
           value={pct(metrics.benchmarkReturnPct)}
           tone={tone(metrics.benchmarkReturnPct)}
         />
+        <Cell label="Alpha" value={pct(metrics.alphaPct)} tone={tone(metrics.alphaPct)} />
         <Cell label="CAGR" value={pct(metrics.cagrPct)} tone={tone(metrics.cagrPct)} />
         <Cell label="Max DD" value={pct(metrics.maxDrawdownPct)} tone="down" />
         <Cell label="Sharpe" value={ratio(metrics.sharpe)} tone={tone(metrics.sharpe)} />

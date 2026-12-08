@@ -103,6 +103,8 @@ you need; do not read them all.
   (`Quote::spread_bps`) for both the REST quote and the IEX stream event.
 - Watch rows drag to reorder: `reorder_watch` rewrites `added_at` to increasing
   stamps so the chosen order persists; a faint grip appears on hover.
+- `Alpha` metric card = total return minus buy & hold (`Metrics.alphaPct`), so a
+  run states the edge it actually added.
 - A finished run has a `CSV` button (`exportRunCsv`) that downloads metrics and
   every closed trade; numbers come from the Rust result, never recomputed.
 - Positions summary has `Flatten`: a two-step (`Flatten` → `Sure?`, 3 s expiry)
